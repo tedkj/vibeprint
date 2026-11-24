@@ -514,7 +514,7 @@ impl FakeNet {
                 Device { ip: ip("2001:db8::50"), ping: true, ports: vec![631], ipp: Some(ipp_ready("EPSON ET-2850 Series")), snmp: None, mac: None },
             ]),
             announced: Mutex::new(vec![Announced { instance: "Brother HL-L2350DW series".into(), services: vec!["_ipp._tcp".into()], host: Some("BRW1C7D22A1B2C3.local".into()), port: Some(631), v4: vec!["192.168.1.77".parse().unwrap()], txt, from: ip("192.168.1.77"), ..Announced::default() }]),
-            adapters: vec![Adapter { index: 1, name: "Wi-Fi".into(), addr: "192.168.1.91".parse().unwrap(), prefix: 24, metric: 10 }],
+            adapters: vec![Adapter { index: 1, name: "Wi-Fi".into(), addr: "192.168.1.91".parse().unwrap(), prefix: 24, metric: 10, desc: "Intel(R) Wi-Fi 6E AX211 160MHz".into(), if_type: 71, hardware: true }],
             swept: Mutex::new(Vec::new()),
             hosts: HashMap::from([("printer.kontor.local".to_string(), vec!["192.168.1.142".parse().unwrap()])]),
             pings: std::sync::atomic::AtomicUsize::new(0),
@@ -862,6 +862,7 @@ impl crate::controller::System for FakeSystem {
             drivers: s.printers.iter().map(|i| (i.printer.name.clone(), i.driver.clone())).collect(),
             queues: s.printers.iter().map(|i| (i.printer.name.clone(), i.jobs.clone())).collect(),
             neighbours: Vec::new(),
+            codes: HashMap::new(),
         }
     }
 

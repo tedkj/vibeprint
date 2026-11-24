@@ -7,18 +7,16 @@
 //! (`watch.rs`); network printers are asked again every 60 s while the window is not minimized.
 
 use crate::check::{Dot, Fetched, Local, Release, Rows};
-use crate::drivers::Driver;
 use crate::find::{self, Found, Installed, Match};
 use crate::helper::{Job, Outcome, Params, Protocol};
 use crate::journal::{self, Entry, Journal};
-use crate::net::Mac;
 use crate::portable::Mode;
-use crate::ports::{self, Address, Kind, Port};
+use crate::ports::{Address, Kind, Port};
 use crate::prefs::{Change, Store};
-use crate::printers::{Group, List, Printer, Read, Spooler};
+use crate::printers::{List, Printer, Spooler};
 use crate::probe::{Answers, Net, Probe};
 use crate::queue::{Job as QJob, Stuck, Tracker};
-use crate::status::{self, Facts, Fix, Line};
+use crate::status::{self, Fix};
 use crate::text::clean_max;
 use crate::{AddInfo, AppWindow, CheckDot, CheckRow, ConfirmInfo, DetailInfo, DetailPair, FixButton, FoundRow, JobRow, JournalRow, Prefs, PrinterRow, Theme, ToastItem, ToastKind};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel, Weak};
@@ -36,64 +34,9 @@ use std::time::{Duration, Instant};
 pub const PROBE_EVERY: Duration = Duration::from_secs(60);
 /// While any queue has jobs, it is read again this often (a stuck job needs time to show).
 pub const QUEUE_EVERY: Duration = Duration::from_secs(30);
-/// Probes run at most this many printers at once.
-pub const PROBE_PARALLEL: usize = 8;
-
-/// One read of the spooler: its state, the printers, the ports they use (with their TCP/IP
-/// settings and WSD devices), each printer's driver and queue, and the neighbour cache.
-#[derive(Clone, Debug, Default)]
-pub struct Snapshot {
-    pub spooler: Spooler,
-    pub list: List,
-    pub ports: Vec<Port>,
-    pub drivers: HashMap<Vec<u16>, Result<Driver, String>>,
-    pub queues: HashMap<Vec<u16>, Result<Vec<QJob>, String>>,
-    pub neighbours: Vec<(IpAddr, Mac)>,
-}
-
-impl Default for Spooler {
-    fn default() -> Self {
-        Spooler::Unknown("not read yet".into())
-    }
-}
-
-/// How long one read of the spooler may take before the window says it did not answer
-/// (X15CON-3). A healthy read takes a second or two; the PCs sharing printers get 5 s for the
-/// list and 3 s for all their queues together, so slow print servers stay well inside it.
-pub const READ_LIMIT: Duration = Duration::from_secs(20);
-
-impl Snapshot {
-    /// What is known when a read did not come back within `limit`: nothing but that.
-    pub fn silent(limit: Duration) -> Snapshot {
-        let secs = limit.as_secs();
-        Snapshot { spooler: Spooler::Silent(secs), list: List::Failed(format!("the Print Spooler did not answer in {secs} s")), ..Snapshot::default() }
-    }
-}
-
-/// `read` on a thread of its own, waited for at most `limit`; past it, a silent snapshot, and the
-/// thread ends on its own once the spooler answers. One read at a time (`busy`): one still stuck
-/// from before is waited for within the same limit, never joined by a second (X15CON-3).
-pub fn read_within(limit: Duration, busy: &'static AtomicBool, read: impl FnOnce() -> Snapshot + Send + 'static) -> Snapshot {
-    let deadline = Instant::now() + limit;
-    while busy.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
-        if Instant::now() >= deadline {
-            return Snapshot::silent(limit);
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let (tx, rx) = channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(read());
-        busy.store(false, Ordering::SeqCst);
-    });
-    rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap_or_else(|_| Snapshot::silent(limit))
-}
-
-impl Default for List {
-    fn default() -> Self {
-        List::Printers(Vec::new())
-    }
-}
+// The read of the spooler, the per-printer composition and the asking of the printers live in
+// `checkup` (shared with the command line); the window's names for them stay.
+pub use crate::checkup::{CONNECTION_WAIT, PROBE_PARALLEL, Probed, READ_LIMIT, Snapshot, connection_queues, read_within};
 
 /// The PC as the app reads and changes it; the tests hand it a script (`fake::FakeSystem`).
 pub trait System: Send + Sync {
@@ -113,88 +56,12 @@ pub trait System: Send + Sync {
 /// This PC.
 pub struct Real;
 
-/// One read of this PC's spooler, unbounded (`Real::read` bounds it).
-fn read_now() -> Snapshot {
-    let spooler = crate::printers::sys::spooler();
-    let list = crate::printers::sys::list();
-    let mut snap = Snapshot { spooler, list, neighbours: crate::net::system_neighbours(), ..Snapshot::default() };
-    let List::Printers(printers) = &snap.list else { return snap };
-    let all_ports = crate::ports::sys::list().unwrap_or_default();
-    let me = crate::queue::sys::user_name();
-    let mut remote: Vec<Vec<u16>> = Vec::new();
-    for p in printers {
-        let first = p.first_port().to_string();
-        if let Some(port) = all_ports.iter().find(|x| x.name.eq_ignore_ascii_case(&first))
-            && !snap.ports.iter().any(|x| x.name.eq_ignore_ascii_case(&first))
-        {
-            let mut port = port.clone();
-            let kind = ports::classify(&port.name, &port.monitor, &p.driver);
-            if port.monitor.eq_ignore_ascii_case(ports::MONITOR_TCP) {
-                port.tcp = crate::ports::sys::tcp_config(&port.name);
-            }
-            if matches!(kind, Kind::Wsd | Kind::Ipp) && port.monitor.eq_ignore_ascii_case(ports::MONITOR_WSD) {
-                port.wsd = crate::ports::sys::wsd_device(&port.name);
-            }
-            snap.ports.push(port);
-        }
-        if p.connection {
-            // A connection's driver and queue ask its server: never here when it is silent;
-            // its queue below, with the others', within one shared 3 s.
-            if p.read == Read::Ok {
-                remote.push(p.name.clone());
-            }
-            continue;
-        }
-        snap.drivers.insert(p.name.clone(), crate::drivers::sys::of(&p.name).map_err(|e| format!("not read ({})", crate::helper::code_words(e))));
-        snap.queues.insert(p.name.clone(), crate::queue::sys::jobs(&p.name, &me).map_err(|e| format!("the queue could not be read ({})", crate::helper::code_words(e))));
-    }
-    let me = Arc::new(me);
-    for (name, q) in connection_queues(remote, CONNECTION_WAIT, move |n| crate::queue::sys::jobs(n, &me)) {
-        snap.queues.insert(name, q);
-    }
-    snap
-}
-
-/// How long the PCs sharing printers get to hand over their queues, all of them together.
-pub const CONNECTION_WAIT: Duration = Duration::from_secs(3);
-
-/// Each shared printer's queue asked on a thread of its own, all within one shared `wait`
-/// (X15RFAMBC-1): asked one after another, six slow print-server connections took 18 s, which
-/// with the list's own wait ran past READ_LIMIT and read as a hung spooler. A queue not back in
-/// time says its server did not answer.
-pub fn connection_queues<T: Send + 'static>(names: Vec<Vec<u16>>, wait: Duration, ask: impl Fn(&[u16]) -> Result<T, u32> + Send + Sync + 'static) -> Vec<(Vec<u16>, Result<T, String>)> {
-    let ask = Arc::new(ask);
-    let deadline = Instant::now() + wait;
-    let asked: Vec<_> = names
-        .into_iter()
-        .map(|n| {
-            let (tx, rx) = channel();
-            let (ask, n2) = (ask.clone(), n.clone());
-            let _ = std::thread::Builder::new().stack_size(256 * 1024).spawn(move || {
-                let _ = tx.send(ask(&n2));
-            });
-            (n, rx)
-        })
-        .collect();
-    asked
-        .into_iter()
-        .map(|(n, rx)| {
-            let q = match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                Ok(Ok(j)) => Ok(j),
-                Ok(Err(e)) => Err(format!("the queue could not be read ({})", crate::helper::code_words(e))),
-                Err(_) => Err(format!("the PC sharing it did not answer in {} s", wait.as_secs())),
-            };
-            (n, q)
-        })
-        .collect()
-}
-
 impl System for Real {
     /// Bounded: a hung spooler never leaves a read (the window's, or a fix's before and after)
     /// waiting forever (X15CON-3).
     fn read(&self) -> Snapshot {
         static READING: AtomicBool = AtomicBool::new(false);
-        read_within(READ_LIMIT, &READING, read_now)
+        read_within(READ_LIMIT, &READING, crate::checkup::read_now)
     }
 
     fn net(&self) -> Arc<dyn Net> {
@@ -414,14 +281,6 @@ pub fn typed_ip(t: &str) -> String {
     t.trim().trim_matches(['"', '\'']).trim().to_string()
 }
 
-/// What one probe of one printer came back with.
-#[derive(Clone, Debug)]
-pub enum Probed {
-    Answers(Box<Answers>, Option<Vec<IpAddr>>),
-    /// The host name did not resolve.
-    NoAddress(String),
-}
-
 /// A fix the user can start (the window's buttons and the confirm dialog).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FixKind {
@@ -536,15 +395,8 @@ struct State {
     check_rx: Option<Receiver<(u64, Rows)>>,
 }
 
-/// One row of the list, as computed from the state.
-struct Entry0 {
-    printer: Printer,
-    kind: Kind,
-    group: Group,
-    port: Option<Port>,
-    address: Address,
-    line: Line,
-}
+/// One row of the list, as computed from the state (`checkup::rows`).
+type Entry0 = crate::checkup::Row;
 
 /// Work the tests hold back until `release`.
 type Held = Box<dyn FnOnce(&dyn Fn(Msg))>;
@@ -1119,35 +971,14 @@ impl App {
         }
     }
 
-    fn port_of<'a>(snap: &'a Snapshot, p: &Printer) -> Option<&'a Port> {
-        let first = p.first_port();
-        snap.ports.iter().find(|x| x.name.eq_ignore_ascii_case(first))
-    }
-
-    fn kind_of(snap: &Snapshot, p: &Printer) -> Kind {
-        if p.connection {
-            return Kind::Shared;
-        }
-        let monitor = Self::port_of(snap, p).map(|x| x.monitor.clone()).unwrap_or_default();
-        ports::classify(p.first_port(), &monitor, &p.driver)
-    }
-
     /// Every printer's address: (name, address, IPP path, SNMP community).
     fn addresses(snap: &Snapshot) -> Vec<(Vec<u16>, Address, String, String)> {
-        let List::Printers(v) = &snap.list else { return Vec::new() };
-        v.iter()
-            .map(|p| {
-                let kind = Self::kind_of(snap, p);
-                let port = Self::port_of(snap, p).cloned().unwrap_or(Port { name: p.first_port().to_string(), ..Port::default() });
-                (p.name.clone(), ports::address(kind, &port), ports::ipp_path(kind, &port), Self::community(Some(&port)))
-            })
-            .collect()
+        crate::checkup::addresses(snap)
     }
 
-    /// The SNMP community a printer is asked with: its TCP/IP port's own (what Windows' SNMP
-    /// check uses: AUDIT-1 PRINT-4), else `public`.
+    /// The SNMP community a printer is asked with (`checkup::community`).
     fn community(port: Option<&Port>) -> String {
-        port.and_then(|p| p.tcp.as_ref()).map(|t| t.community.as_str()).filter(|c| !c.is_empty() && c.len() <= 255).unwrap_or(crate::snmp::COMMUNITY).to_string()
+        crate::checkup::community(port)
     }
 
     // ---------- the probes ----------
@@ -1173,37 +1004,8 @@ impl App {
         }
         let net = self.svc.system.net();
         let stop = self.stop.clone();
-        self.bg(move |send| {
-            let results = Mutex::new(Vec::new());
-            for chunk in work.chunks(PROBE_PARALLEL) {
-                if stop.load(Ordering::SeqCst) {
-                    return;
-                }
-                std::thread::scope(|sc| {
-                    for (name, addr, path, community) in chunk {
-                        let net = net.clone();
-                        let results = &results;
-                        sc.spawn(move || {
-                            let r = match addr {
-                                Address::Ip(ip) => Probed::Answers(Box::new(crate::probe::ask(net, *ip, path, community)), None),
-                                Address::Host(h) => match net.resolve(h) {
-                                    Ok(ips) => {
-                                        let ip = ips.iter().find(|a| a.is_ipv4()).or(ips.first()).copied().unwrap();
-                                        Probed::Answers(Box::new(crate::probe::ask(net, ip, path, community)), Some(ips))
-                                    }
-                                    Err(e) => Probed::NoAddress(e),
-                                },
-                                _ => return,
-                            };
-                            lock(results).push((name.clone(), r));
-                        });
-                    }
-                });
-                // One wake-up per batch.
-                let batch = std::mem::take(&mut *lock(&results));
-                send(Msg::Probed { seq, results: batch });
-            }
-        });
+        // At most PROBE_PARALLEL at once, one wake-up per batch (`checkup::probe_all`).
+        self.bg(move |send| crate::checkup::probe_all(net, &work, &stop, &|batch| send(Msg::Probed { seq, results: batch })));
     }
 
     fn probed(&self, seq: u64, results: Vec<(Vec<u16>, Probed)>) {
@@ -1248,60 +1050,7 @@ impl App {
     /// status, in display order.
     fn entries(&self, st: &State) -> Vec<Entry0> {
         let Some(snap) = &st.snap else { return Vec::new() };
-        let List::Printers(v) = &snap.list else { return Vec::new() };
-        let now = (self.svc.now)();
-        let mut out: Vec<Entry0> = v
-            .iter()
-            .map(|p| {
-                let kind = Self::kind_of(snap, p);
-                let port = Self::port_of(snap, p).cloned();
-                let address = ports::address(kind, port.as_ref().unwrap_or(&Port { name: p.first_port().into(), ..Port::default() }));
-                let (probe, resolved) = match (&address, st.probes.get(&p.name)) {
-                    (Address::Ip(_) | Address::Host(_), Some((pr, r))) => (pr.clone(), r.clone()),
-                    (Address::Ip(_) | Address::Host(_), None) => (Probe::Checking, None),
-                    (Address::Unknown(why), _) => (Probe::NoAddress(why.clone()), None),
-                    (Address::None, _) => (Probe::NotNetwork, None),
-                };
-                let shown = Self::address_text(&address, resolved.as_deref());
-                let ipv4 = match &probe {
-                    Probe::Done(a) => a.at.is_ipv4(),
-                    _ => matches!(address, Address::Ip(IpAddr::V4(_))),
-                };
-                let snmp_on = port.as_ref().and_then(|x| x.tcp.as_ref()).is_some_and(|t| t.snmp);
-                let known = Self::known_of(st, p, port.as_ref(), &address);
-                let line = status::real_status(&Facts { spooler: &snap.spooler, printer: p, kind, address: &shown, ipv4, snmp_on, known: &known, probe: &probe, stuck: st.stuck.get(&p.name), now });
-                Entry0 { printer: p.clone(), kind, group: Group::of(kind, p.connection), port, address, line }
-            })
-            .collect();
-        // A total order: group, default first, the lower-cased name, the exact units.
-        out.sort_by_key(|e| crate::printers::sort_key(&e.printer, e.kind));
-        out
-    }
-
-    /// What Windows knows of a printer's device (AUDIT-1 PRINT-3): the WSD record's MAC and
-    /// printer-uuid, the identity recorded when VibePrint set it up on its current port (the
-    /// journal), an mDNS name as its address, its driver's maker.
-    fn known_of(st: &State, p: &Printer, port: Option<&Port>, address: &Address) -> status::Known {
-        let name = p.name_string();
-        // The newest setup that still stands: an undo records no device, and the entry it undid
-        // is "undone" (AUDIT-1 R-PRINT-8: after Undo of a Point at, the identity the Switch
-        // recorded is what Windows knows again).
-        let setup = st
-            .journal
-            .iter()
-            .filter(|j| j.state == "done" && j.undoes.is_none() && matches!(j.fix.as_str(), "port-to-tcp" | "port-address" | "printer-add") && j.printer == name && j.new.get("port").is_some_and(|x| x.eq_ignore_ascii_case(p.first_port())))
-            .max_by_key(|j| j.id);
-        let rec = |k: &str| setup.and_then(|j| j.new.get(k)).filter(|v| !v.is_empty()).cloned();
-        let wsd = port.and_then(|x| x.wsd.as_ref());
-        status::Known {
-            mac: wsd.and_then(|w| w.mac).or_else(|| rec("mac").and_then(|m| crate::net::parse_mac(&m))),
-            // The WSD record's uuid is the IPP printer-uuid (AUDIT-1 R-PRINT-2).
-            uuid: wsd.map(|w| w.uuid.trim().to_string()).filter(|u| !u.is_empty()).or_else(|| rec("uuid")),
-            serial: rec("serial"),
-            model: rec("model"),
-            mdns_name: matches!(address, Address::Host(h) if h.trim_end_matches('.').to_ascii_lowercase().ends_with(".local")),
-            driver_maker: crate::drivers::maker_of(&p.driver),
-        }
+        crate::checkup::rows(snap, &st.probes, &st.stuck, &st.journal, (self.svc.now)())
     }
 
     /// The identity of the device at `ip`, as a fix that points a printer there records it
@@ -1351,15 +1100,7 @@ impl App {
 
     /// "192.168.1.50", "printer.local (192.168.1.50)", "WSD device, address unknown".
     fn address_text(a: &Address, resolved: Option<&[IpAddr]>) -> String {
-        match a {
-            Address::Ip(ip) => ip.to_string(),
-            Address::Host(h) => match resolved {
-                Some(r) if !r.is_empty() => format!("{h} ({})", r.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(", ")),
-                _ => h.clone(),
-            },
-            Address::Unknown(w) => w.clone(),
-            Address::None => String::new(),
-        }
+        crate::checkup::address_text(a, resolved)
     }
 
     fn selected_index(st: &State, entries: &[Entry0]) -> Option<usize> {
@@ -1728,41 +1469,7 @@ impl App {
 
     /// The installed printers as Find's matching sees them.
     fn installed(&self, st: &State) -> Vec<Installed> {
-        let entries = self.entries(st);
-        let snap = st.snap.as_ref();
-        entries
-            .iter()
-            .map(|e| {
-                let probe = st.probes.get(&e.printer.name).map(|p| &p.0);
-                let known = Self::known_of(st, &e.printer, e.port.as_ref(), &e.address);
-                // A different device at its address is not this printer answering, and its MAC
-                // and model are not this printer's.
-                let other = match probe {
-                    Some(Probe::Done(a)) => matches!(status::ident(&known, &status::Device::of(a, a.model().as_deref())), status::Ident::Other(_)),
-                    _ => false,
-                };
-                let (answers, model) = match probe {
-                    Some(Probe::Done(a)) if other => (Some(false), None),
-                    Some(Probe::Done(a)) => (Some(a.answers()), a.model()),
-                    _ => (None, None),
-                };
-                let ip = match probe {
-                    Some(Probe::Done(a)) => Some(a.at),
-                    _ => e.address.ip(),
-                };
-                // The MAC: WSD's PnP-X, else the ARP answer, else the neighbour cache.
-                let mac = known
-                    .mac
-                    .or(match probe {
-                        Some(Probe::Done(a)) if !other => a.mac,
-                        _ => None,
-                    })
-                    .or_else(|| ip.filter(|_| !other).and_then(|ip| snap.and_then(|s| s.neighbours.iter().find(|n| n.0 == ip).map(|n| n.1))));
-                let mut models = vec![e.printer.driver.clone()];
-                models.extend(model);
-                Installed { name: e.printer.name.clone(), display: e.printer.display(), ip, mac, models, answers, pointable: matches!(e.kind, Kind::Tcp | Kind::Wsd) && !e.printer.connection, known }
-            })
-            .collect()
+        crate::checkup::installed(&self.entries(st), &st.probes, &st.journal, st.snap.as_ref())
     }
 
     /// The actions for the selected found device: Add…, Point <printer> here…, Open web page.

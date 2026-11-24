@@ -37,18 +37,67 @@ pub enum Fix {
     ClearQueue,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Line {
     pub text: String,
     pub state: i32,
     pub fix: Option<Fix>,
+    /// Which rule (and which branch of it) made the line, as a code word (`no_answer`,
+    /// `offline_wsd`, `stuck_job`): the command line's verdict (`cli`), which never says the
+    /// window's sentence. The window shows `text`; it does not look at `code`.
+    pub code: &'static str,
 }
+
+/// Two lines are the same line when they say the same: the text, the state and the fix (what
+/// the window shows). The code names the rule that made them and follows from it.
+impl PartialEq for Line {
+    fn eq(&self, other: &Line) -> bool {
+        self.text == other.text && self.state == other.state && self.fix == other.fix
+    }
+}
+
+impl Eq for Line {}
 
 impl Line {
     fn new(text: impl Into<String>, state: i32, fix: Option<Fix>) -> Line {
-        Line { text: text.into(), state, fix }
+        Line { text: text.into(), state, fix, code: "" }
+    }
+
+    /// The line with the code of the rule that made it.
+    fn coded(mut self, code: &'static str) -> Line {
+        self.code = code;
+        self
     }
 }
+
+/// Every code a line can carry (`Line::code`), in the rules' order.
+pub const CODES: &[&str] = &[
+    "spooler_stopped",
+    "spooler_disabled",
+    "spooler_changing",
+    "spooler_silent",
+    "server_silent",
+    "read_failed",
+    "use_offline",
+    "checking",
+    "other_device",
+    "unconfirmed_offline",
+    "unconfirmed",
+    "offline_wsd",
+    "offline_wsd_no_ipv4",
+    "offline_snmp_unknown",
+    "offline_snmp_silent",
+    "offline_restart",
+    "device_fault",
+    "stuck_job",
+    "device_state",
+    "no_answer",
+    "ping_only",
+    "offline_no_address",
+    "no_address",
+    "windows_state",
+    "virtual_ready",
+];
 
 /// What Windows (and VibePrint's journal) knows of a printer's device, to tell it from another
 /// device at the same address (AUDIT-1 PRINT-3, DECISIONS.md "Which device answers").
@@ -168,23 +217,25 @@ pub struct Facts<'a> {
 pub fn spooler_line(s: &Spooler) -> Option<Line> {
     match s {
         Spooler::Running | Spooler::Unknown(_) => None,
-        Spooler::Stopped => Some(Line::new("The Print Spooler service is stopped.", BROKEN, Some(Fix::RestartSpooler))),
-        Spooler::Disabled => Some(Line::new("The Print Spooler service is disabled (someone turned it off, maybe after PrintNightmare).", BROKEN, Some(Fix::RestartSpooler))),
-        Spooler::Changing(w) => Some(Line::new(format!("The Print Spooler service is {w}."), WARN, None)),
-        Spooler::Silent(secs) => Some(Line::new(format!("The Print Spooler did not answer in {secs} s. A stuck print job or printer driver can hang it; restarting it usually helps."), BROKEN, Some(Fix::RestartSpooler))),
+        Spooler::Stopped => Some(Line::new("The Print Spooler service is stopped.", BROKEN, Some(Fix::RestartSpooler)).coded("spooler_stopped")),
+        Spooler::Disabled => Some(Line::new("The Print Spooler service is disabled (someone turned it off, maybe after PrintNightmare).", BROKEN, Some(Fix::RestartSpooler)).coded("spooler_disabled")),
+        Spooler::Changing(w) => Some(Line::new(format!("The Print Spooler service is {w}."), WARN, None).coded("spooler_changing")),
+        Spooler::Silent(secs) => Some(Line::new(format!("The Print Spooler did not answer in {secs} s. A stuck print job or printer driver can hang it; restarting it usually helps."), BROKEN, Some(Fix::RestartSpooler)).coded("spooler_silent")),
     }
 }
 
-/// Why Windows thinks an answering printer is offline, by the port's kind, and the fix.
-fn offline_cause(f: &Facts, a: &Answers) -> (String, Option<Fix>) {
+/// Why Windows thinks an answering printer is offline, by the port's kind, the fix, and the code
+/// of that cause.
+fn offline_cause(f: &Facts, a: &Answers) -> (String, Option<Fix>, &'static str) {
     match f.kind {
-        Kind::Wsd if f.ipv4 => ("WSD ports drop out; switch to a TCP/IP port.".into(), Some(Fix::SwitchToTcp)),
-        Kind::Wsd => ("WSD ports drop out (a TCP/IP port needs an IPv4 address).".into(), None),
+        Kind::Wsd if f.ipv4 => ("WSD ports drop out; switch to a TCP/IP port.".into(), Some(Fix::SwitchToTcp), "offline_wsd"),
+        Kind::Wsd => ("WSD ports drop out (a TCP/IP port needs an IPv4 address).".into(), None, "offline_wsd_no_ipv4"),
         // VibePrint's own SNMP question could not be sent: whether SNMP is the cause is not
         // known, so the check is never blamed on it (AUDIT-1 PRINT-4).
         Kind::Tcp if f.snmp_on && matches!(a.snmp, crate::snmp::Outcome::Failed(_)) => (
             "whether its SNMP check is the cause is not known (VibePrint's own SNMP question could not be sent): restart the print spooler.".into(),
             Some(Fix::RestartSpooler),
+            "offline_snmp_unknown",
         ),
         // Silent to the port's own community (the probe asks with it), and only while 9100 or
         // 515 answers: a port whose printing protocol is silent too would not print with the
@@ -192,8 +243,9 @@ fn offline_cause(f: &Facts, a: &Answers) -> (String, Option<Fix>) {
         Kind::Tcp if f.snmp_on && matches!(a.snmp, crate::snmp::Outcome::Silent) && (a.open(9100) || a.open(515)) => (
             "Windows asks the printer over SNMP and gets no answer, so it shows offline: turn the SNMP check off for this port.".into(),
             Some(Fix::SnmpOff),
+            "offline_snmp_silent",
         ),
-        _ => ("restart the print spooler.".into(), Some(Fix::RestartSpooler)),
+        _ => ("restart the print spooler.".into(), Some(Fix::RestartSpooler), "offline_restart"),
     }
 }
 
@@ -207,7 +259,7 @@ fn windows_line(p: &Printer) -> Line {
     } else {
         OK
     };
-    Line::new(if state == OK && words == "Ready" { "Ready".to_string() } else { format!("{words} (as Windows sees it)") }, state, None)
+    Line::new(if state == OK && words == "Ready" { "Ready".to_string() } else { format!("{words} (as Windows sees it)") }, state, None).coded("windows_state")
 }
 
 /// The real status of one printer.
@@ -221,17 +273,17 @@ pub fn real_status(f: &Facts) -> Line {
     match &p.read {
         Read::ServerSilent => {
             let server = crate::text::clean_max(p.server.trim_start_matches('\\'), 60);
-            return Line::new(format!("The PC sharing it ({server}) did not answer in 5 s: its state is unknown."), UNKNOWN, None);
+            return Line::new(format!("The PC sharing it ({server}) did not answer in 5 s: its state is unknown."), UNKNOWN, None).coded("server_silent");
         }
-        Read::Failed(why) => return Line::new(format!("Its state could not be read: {}.", crate::text::clean_max(why, 120)), UNKNOWN, None),
+        Read::Failed(why) => return Line::new(format!("Its state could not be read: {}.", crate::text::clean_max(why, 120)), UNKNOWN, None).coded("read_failed"),
         Read::Ok => {}
     }
     // 2. Use printer offline.
     if p.work_offline() {
-        return Line::new("Windows was told to use this printer offline.", WARN, Some(Fix::UseOnline));
+        return Line::new("Windows was told to use this printer offline.", WARN, Some(Fix::UseOnline)).coded("use_offline");
     }
     match f.probe {
-        Probe::Checking => return Line::new(format!("Checking {}…", f.address), CHECKING, None),
+        Probe::Checking => return Line::new(format!("Checking {}…", f.address), CHECKING, None).coded("checking"),
         Probe::Done(a) if a.answers() => {
             // 3. The device answers. It counts as this printer only when its identity matches
             // what Windows knows (AUDIT-1 PRINT-3): another device there is said as such, with
@@ -240,7 +292,7 @@ pub fn real_status(f: &Facts) -> Line {
             let id = ident(f.known, &Device::of(a, model.as_deref()));
             if let Ident::Other(what) = &id {
                 let what = if what.is_empty() { String::new() } else { format!(" ({what})") };
-                return Line::new(format!("A different device answers at {}{what}: '{}' is not there. Search the LAN.", f.address, crate::text::clean_max(&p.display(), 80)), BROKEN, Some(Fix::Find));
+                return Line::new(format!("A different device answers at {}{what}: '{}' is not there. Search the LAN.", f.address, crate::text::clean_max(&p.display(), 80)), BROKEN, Some(Fix::Find)).coded("other_device");
             }
             let (words, fault) = a.state();
             if id == Ident::Unconfirmed {
@@ -249,58 +301,60 @@ pub fn real_status(f: &Facts) -> Line {
                         format!("A device answers at {} ({}), but Windows thinks it is offline, and nothing Windows knows confirms the device is this printer: restart the print spooler, or Search the LAN.", f.address, words.to_lowercase()),
                         WARN,
                         Some(Fix::RestartSpooler),
-                    );
+                    )
+                    .coded("unconfirmed_offline");
                 }
                 if let Some(s) = f.stuck {
-                    return Line::new(s.line(f.now), BROKEN, Some(Fix::ClearQueue));
+                    return Line::new(s.line(f.now), BROKEN, Some(Fix::ClearQueue)).coded("stuck_job");
                 }
                 let state = if fault { BROKEN } else if words == "Ready" || words == "Printing" || words.starts_with("Answers") { QUIET } else { WARN };
-                return Line::new(format!("{words} (not confirmed as this printer)"), state, None);
+                return Line::new(format!("{words} (not confirmed as this printer)"), state, None).coded("unconfirmed");
             }
             if p.windows_offline() {
-                let (cause, fix) = offline_cause(f, a);
-                return Line::new(format!("The printer answers at {} ({}), but Windows thinks it is offline: {cause}", f.address, words.to_lowercase()), WARN, fix);
+                let (cause, fix, code) = offline_cause(f, a);
+                return Line::new(format!("The printer answers at {} ({}), but Windows thinks it is offline: {cause}", f.address, words.to_lowercase()), WARN, fix).coded(code);
             }
             if fault {
-                return Line::new(words, BROKEN, None);
+                return Line::new(words, BROKEN, None).coded("device_fault");
             }
             if let Some(s) = f.stuck {
-                return Line::new(s.line(f.now), BROKEN, Some(Fix::ClearQueue));
+                return Line::new(s.line(f.now), BROKEN, Some(Fix::ClearQueue)).coded("stuck_job");
             }
             // Ready, printing, or answering without saying more: fine; a warning (toner low) says so.
             let state = if words == "Ready" || words == "Printing" || words.starts_with("Answers") { OK } else { WARN };
-            return Line::new(words, state, None);
+            return Line::new(words, state, None).coded("device_state");
         }
         Probe::Done(a) => {
             // 4. Nothing answers.
             if a.ping.replies.is_empty() {
-                return Line::new(format!("No answer at {}: the printer is off, asleep, or got a new address. Search the LAN.", f.address), BROKEN, Some(Fix::Find));
+                return Line::new(format!("No answer at {}: the printer is off, asleep, or got a new address. Search the LAN.", f.address), BROKEN, Some(Fix::Find)).coded("no_answer");
             }
             return Line::new(
                 format!("Something answers ping at {}, but not as a printer (no 9100, 631, 515 or SNMP): it may have a new address. Search the LAN.", f.address),
                 BROKEN,
                 Some(Fix::Find),
-            );
+            )
+            .coded("ping_only");
         }
         Probe::NoAddress(why) if p.windows_offline() => {
-            return Line::new(format!("Windows thinks it is offline, and its address is not known ({}). Search the LAN.", why.to_lowercase()), BROKEN, Some(Fix::Find));
+            return Line::new(format!("Windows thinks it is offline, and its address is not known ({}). Search the LAN.", why.to_lowercase()), BROKEN, Some(Fix::Find)).coded("offline_no_address");
         }
         Probe::NoAddress(_) | Probe::NotNetwork => {}
     }
     // 5. A stuck job.
     if let Some(s) = f.stuck {
-        return Line::new(s.line(f.now), BROKEN, Some(Fix::ClearQueue));
+        return Line::new(s.line(f.now), BROKEN, Some(Fix::ClearQueue)).coded("stuck_job");
     }
     // 6. Windows' own state. A network printer whose device could not be asked (a WSD device
     // with no address) is never green: green waits for every answer (AUDIT-1 PRINT-7).
     if let Probe::NoAddress(why) = f.probe {
         let l = windows_line(p);
         let state = if l.state == OK { UNKNOWN } else { l.state };
-        return Line::new(format!("{} as Windows sees it; the device could not be asked ({}).", p.windows_words(), why.to_lowercase()), state, None);
+        return Line::new(format!("{} as Windows sees it; the device could not be asked ({}).", p.windows_words(), why.to_lowercase()), state, None).coded("no_address");
     }
     let l = windows_line(p);
     if f.kind == Kind::Virtual && l.state == OK {
-        return Line::new("Ready", QUIET, None);
+        return Line::new("Ready", QUIET, None).coded("virtual_ready");
     }
     l
 }

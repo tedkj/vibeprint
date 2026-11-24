@@ -110,8 +110,11 @@ fn oid(arcs: &[u32]) -> Vec<u8> {
     tlv(T_OID, &c)
 }
 
-/// A GET or GETNEXT (`pdu`) for `oids`, version 1, community `community`.
+/// A GET or GETNEXT (`pdu`) for `oids`, version 1, community `community`. Only those two: any
+/// other `pdu` is sent as a GET, so nothing VibePrint builds can set a value on a printer (the
+/// command line's promise: it only reads; tests check the set tag comes out a GET).
 pub fn request(pdu: u8, request_id: i32, community: &str, oids: &[&[u32]]) -> Vec<u8> {
+    let pdu = if pdu == PDU_GETNEXT { PDU_GETNEXT } else { PDU_GET };
     let mut binds = Vec::new();
     for o in oids {
         let mut vb = oid(o);

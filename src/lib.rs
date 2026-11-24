@@ -5,6 +5,10 @@
 
 pub mod arp;
 pub mod check;
+pub mod checkup;
+pub mod cli;
+pub mod cli_core;
+pub mod cli_guard;
 pub mod controller;
 #[cfg(feature = "dev-hooks")]
 pub mod dev;

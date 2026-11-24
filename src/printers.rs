@@ -160,6 +160,9 @@ pub struct Printer {
     /// A connection to a printer shared by another PC.
     pub connection: bool,
     pub read: Read,
+    /// Windows' own error code when the record could not be read (`Read::Failed`): the command
+    /// line tells access denied (5) by the number. The window shows the words.
+    pub read_code: Option<u32>,
 }
 
 impl Default for Printer {
@@ -178,6 +181,7 @@ impl Default for Printer {
             default: false,
             connection: false,
             read: Read::Ok,
+            read_code: None,
         }
     }
 }
@@ -426,6 +430,7 @@ pub mod sys {
                 default: false,
                 connection: false,
                 read: Read::Ok,
+                read_code: None,
             })
         }
     }
@@ -455,7 +460,10 @@ pub mod sys {
             // SAFETY: strings inside `buf`.
             let name = unsafe { wunits(r.pPrinterName) };
             let server = unsafe { wstr(r.pServerName) };
-            let connection = r.Attributes & ATTR_NETWORK != 0 && r.Attributes & ATTR_LOCAL == 0;
+            // Without the servers asked (the command line), a name that is a server path is a
+            // connection whatever its attributes say: it never reaches OpenPrinterW here.
+            let unc = name.starts_with(&[b'\\' as u16, b'\\' as u16]);
+            let connection = (r.Attributes & ATTR_NETWORK != 0 && r.Attributes & ATTR_LOCAL == 0) || (!connections && unc);
             let is_default = default.as_deref() == Some(&name[..]);
             let base = Printer { name: name.clone(), server, attributes: r.Attributes, default: is_default, connection, ..Printer::default() };
             if connection && !connections {
@@ -470,7 +478,7 @@ pub mod sys {
             } else {
                 out.push(match read_info2(&name) {
                     Ok(p) => Printer { default: is_default, ..p },
-                    Err(e) => Printer { read: Read::Failed(format!("its details could not be read ({})", std::io::Error::from_raw_os_error(e as i32))), ..base },
+                    Err(e) => Printer { read: Read::Failed(format!("its details could not be read ({})", std::io::Error::from_raw_os_error(e as i32))), read_code: Some(e), ..base },
                 });
             }
         }
@@ -479,7 +487,7 @@ pub mod sys {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
             out.push(match rx.recv_timeout(left) {
                 Ok(Ok(p)) => Printer { default: base.default, connection: true, server: if p.server.is_empty() { base.server.clone() } else { p.server.clone() }, ..p },
-                Ok(Err(e)) => Printer { read: Read::Failed(format!("the server refused ({})", std::io::Error::from_raw_os_error(e as i32))), ..base },
+                Ok(Err(e)) => Printer { read: Read::Failed(format!("the server refused ({})", std::io::Error::from_raw_os_error(e as i32))), read_code: Some(e), ..base },
                 Err(_) => Printer { read: Read::ServerSilent, ..base },
             });
         }

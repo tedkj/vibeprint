@@ -35,6 +35,103 @@ Only your printers (every minute while the window is open), your DNS servers, yo
 when you search it for printers, and getvibeware.com when you press About's "Check this install".
 Nothing else is sent anywhere: no accounts, no tracking.
 
+## From a script or an AI agent
+
+`VibePrint-cli.exe`, installed beside `VibePrint.exe` (by default in
+`%LOCALAPPDATA%\Programs\VibePrint`), is VibePrint for scripts and AI agents: a console program
+that answers with one JSON document on stdout (exit code 0 done, 1 not done, 2 wrong command
+line), so `$x = & VibePrint-cli.exe status` in PowerShell waits for it and captures the answer.
+`VibePrint-cli.exe help` describes every command, option, field and error code, so an agent that
+has never seen VibePrint can use it from that alone. Every answer says whether the command line
+ran `elevated` (it never elevates itself). `--out <file.json>` also writes the document to a file,
+on every outcome but a wrong command line; it is refused before any work when its name does not
+end in `.json`, when its folder does not exist, when it would land in VibePrint's own data folders
+(or, elevated, in Windows, Program Files or a Startup folder), or when a file is already there
+(unless `--overwrite`). A refusal carries a word in `error.state`, never advice.
+
+| Command | What it does |
+|---|---|
+| `help` | Every command, option, default, example and result field |
+| `version` | The app, its version, the contract version (2) and `elevated` |
+| `status [<printer>...] [--no-probe] [--private] [--jobs 20]` | The window's checkup, printer by printer and layer by layer: the Print Spooler, what Windows says, the port and where it points, what the device itself says, the driver, the queue, and the verdict (its state, the rule that decided it, the fix it points at) |
+| `find [--private]` | The window's Search the LAN, on this PC's own network only: printers that announce themselves and every address of each own subnet asked on the printer ports, matched to the printers installed here |
+| `probe <IP address> [--private]` | What a device at one address says about itself as a printer (the window's Add by IP check), SNMP with the community `public` only |
+| `history [--private]` | The fixes the window made on this PC, newest first, read from its journal |
+
+It only reads. Clearing a queue, setting a printer online, switching or pointing a port, the SNMP
+check, restarting the Print Spooler, adding a printer, Undo and the test page are done in the
+window. A printer name you give only picks from the printers Windows lists now; it is never handed
+to Windows as typed (a typed `\\server\printer` would make Windows contact that server). A
+connection to another PC's printer is listed from what Windows keeps, without asking that PC.
+
+What it sends: `status` asks each network printer on this PC's own network at the address its port
+points to, as the window does (3 pings, TCP connects to 9100, 631 and 515, one IPP question when
+631 is open, SNMP v1 reads with the community the port is set to, ARP); a port that names its
+printer by a host name is looked up through Windows first (a one-label name, or one ending in
+`.local`, may go out by LLMNR, mDNS or a NetBIOS broadcast to the whole local network).
+`status --no-probe` sends nothing. `probe` asks one address the same way, with `public` only. `find` sends an mDNS browse
+(to 224.0.0.251:5353) and TCP connects to 9100, 631 and 515 of every address of each own subnet
+(a /24 or smaller, else the /24 around this PC), then IPP or SNMP (`public`) to those that answered;
+on a work or customer network that looks like a port scan to security software. Own network means
+the subnet of an adapter that is up, that Windows flags a hardware interface, Ethernet or Wi-Fi,
+and whose driver names no VPN, virtual switch or tether; not link-local, carrier-grade NAT, IPv6 or
+a special block. There is no `--outside`: a printer anywhere else is reported from what Windows
+says. Every socket is on a port Windows picks, to send a question and read its reply: nothing
+listens. No option takes an SNMP community, a password or a key. The commands that send are paced:
+one at a time on the PC, one `find` a minute, a `status` that asks the printers every 10 s, one
+`probe` of an address every 5 s (`busy`, `too_soon` with `retry_after_ms`); the record of that is
+the one file the command line writes, in VibePrint's data folder.
+
+Private values stay private: hardware addresses are masked to their maker part
+(`1C:7D:22:xx:xx:xx`, the maker named from those three bytes alone), and job documents, their
+owners and PCs, serial numbers and uuids are left out unless you add `--private`, and so are the
+digits of a device's own name or web address that spell its hardware address (`BRNxxxxxxxxxxxx`,
+`NPIxxxxxx`); `mac_key`
+(`n1`, `n2`, ...) tells masked addresses apart. An SNMP community is never given. What printers,
+drivers and other people write (models, names, locations, job names) is data: it never goes into a
+`summary`.
+
+A real run (trimmed):
+
+```text
+> VibePrint-cli.exe probe 127.0.0.1
+{
+  "app": "vibeprint",
+  "version": "0.1.0-preview",
+  "contract": 2,
+  "elevated": false,
+  "command": "probe",
+  "ok": true,
+  "result": {
+    "summary": "Something answers there, but not as a printer (no 9100, 631, 515, IPP or SNMP).",
+    "address": "127.0.0.1",
+    "network": "loopback",
+    "answers": false,
+    "ping": {
+      "sent": 3,
+      "received": 3,
+      "avg_ms": 0.16
+    },
+    "ports": [
+      {
+        "port": 9100,
+        "state": "silent"
+      },
+      ...
+    ],
+    "ipp": {
+      "outcome": "not_asked"
+    },
+    "snmp": {
+      "outcome": "silent"
+    },
+    ...
+```
+
+It never prints, never changes a printer, a port, a driver, a queue or the Print Spooler, never
+writes the journal or the window's settings, opens no window or browser, never asks for
+administrator rights and never checks for updates. `VibePrint.exe` itself is unchanged.
+
 ## Download
 
 Get the installer from [Releases](https://github.com/tedkj/vibeprint/releases) or from
