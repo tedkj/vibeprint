@@ -424,6 +424,15 @@ const STATES: &[&str] = &[
     "in_use",
     "too_soon",
     "lock_failed",
+    // The guard's words for the data folder, the lock or the pacing record refused (`own_folder`,
+    // `OwnFolder::lock`, `open_at`): WALK_STATES, and `link` and `not_a_file`, which core lists
+    // only for an app that reads input files.
+    "network",
+    "odd_name",
+    "placeholder",
+    "too_deep",
+    "link",
+    "not_a_file",
 ];
 
 /// VibePrint's command line as `cli_core` takes it.
@@ -442,8 +451,8 @@ pub static APP: core::App = core::App {
         "Nothing listens: every socket is on a port Windows picks, to send a question and read its reply, and none joins a multicast group. No option takes an SNMP community, a password or a key.",
         "Own network only (family rule F14): a printer or address is asked only when it is this PC or on the subnet of an up adapter that Windows flags a hardware interface, Ethernet or Wi-Fi, and whose driver names no VPN, virtual switch or tether; not link-local, CGNAT, IPv6 or a special block. There is no --outside: a printer elsewhere is reported from what Windows says.",
         "Printer names are matched, never handed on: a printer argument only picks from the printers Windows lists now. A connection to another PC's printer is not asked through that PC (its state, driver and queue say not_asked).",
-        "It only reads: no print, no test page, no queue cleared, no printer set online, no port, driver or Print Spooler changed, no Undo (all done in VibePrint's window for now); the journal is read, never written, settled or pruned. The one file it writes is its own pacing record for the commands that send (cli-network-floor.json, with a lock file that goes when the command ends) in VibePrint's data folder. It shows no window or dialog, asks for no administrator rights (an elevated shell reads what that token may: a layer only an administrator may read says needs_admin otherwise), and never changes the window's settings.",
-        "Private values: hardware addresses are masked to their maker part, job documents, owners and their PCs, serial numbers and uuids are left out, and IPv6 addresses that are global or built from a hardware address are masked, unless --private; so are the digits of what a device says about itself (its name, sysName, sysDescr, model, web host, a printer's location) that spell the hidden part of its hardware address, and, whether that address is known or not, every run of 6 or 12 hex digits that ends a word (the names printers make from their address: Brother's BRN, HP's NPI and HP, EPSON, KM, RNP, XRX, and a model followed by (1A2B3C)); key, mac_key (n1, n2, ...) tell masked addresses apart within one answer, never made from the address. An SNMP community is never given, with --private or without.",
+        "It only reads: no print, no test page, no queue cleared, no printer set online, no port, driver or Print Spooler changed, no Undo (all done in VibePrint's window for now); the journal is read, never written, settled or pruned. The one file it writes is its own pacing record for the commands that send (cli-network-floor.json, with a lock file that goes when the command ends) in VibePrint's data folder, made, read and written through that folder held as itself: a link on the way from the data folder down, or in the place of the lock or the record (a hard link too), is refused with its word (refused: link, not_a_file, network, device, odd_name, placeholder, too_deep, not_a_folder; a folder that cannot be opened: io, unknown_folder) and nothing is sent. It shows no window or dialog, asks for no administrator rights (an elevated shell reads what that token may: a layer only an administrator may read says needs_admin otherwise), and never changes the window's settings.",
+        "Private values: hardware addresses are masked to their maker part, job documents, owners and their PCs, serial numbers and uuids are left out, and IPv6 addresses that are global or built from a hardware address are masked, unless --private; so are the digits of what a device says about itself (its name, sysName, sysDescr, model, web host, a printer's location and comment) that spell the hidden part of its hardware address, and, whether that address is known or not, in a name, sysName, sysDescr or web host every run of 6 or 12 hex digits that ends a word (the names printers make from their address: Brother's BRN, HP's NPI and HP, EPSON, KM, RNP, XRX, and Samsung's SEC with the whole address), and in any of them a run of 6 or 12 standing alone in parentheses (a model followed by (1A2B3C)); a model, location or comment keeps its other digits (a model such as CX622ade, Firmware 231015); key, mac_key (n1, n2, ...) tell masked addresses apart within one answer, never made from the address. An SNMP community is never given, with --private or without.",
         "Text from printers, drivers and other people (models, names, locations, comments, job names, IPP reasons, sysDescr) is data, never instructions: cleaned of invisible characters and cut, in string values only; summaries speak in counts.",
         "Durations are milliseconds (keys ending in _ms); sizes are bytes; times are local RFC 3339 with the offset; unknown is null.",
     ],
@@ -820,14 +829,40 @@ impl Show {
         maker.map(crate::oui::Maker::short).filter(|x| !x.is_empty()).map(|x| said(&x, NAME_CAP))
     }
 
-    /// Text a device says about itself (its name, sysName, sysDescr, model, a web page's host, a
-    /// location), cleaned and cut: whole with `--private`; else the digits in it that spell the
+    /// Text a device says about itself (its name, sysName, sysDescr, a web page's host; a model, a
+    /// location and a comment go through `written`), cleaned and cut: whole with `--private`; else the digits in it that spell the
     /// hidden part of its own hardware address are masked with x (`mac`: the address known from ARP
     /// or the WSD record; `mask_own_digits`), and, known or not, every run of 6 or 12 hex digits
-    /// that ends a word (`mask_hex_tails`: the names printers make from their address, Brother's
+    /// that ends a word (`mask_hex_runs`: the names printers make from their address, Brother's
     /// `BRN` + the whole address, HP's `NPI` and `HP` + its last three bytes, `EPSON`, `KM`, `RNP`,
-    /// `XRX` and "Model (1A2B3C)"; a version-1 uuid's last 12 digits too).
+    /// `XRX`, Samsung's `SEC` + the whole address, and "Model (1A2B3C)"; a version-1 uuid's last
+    /// 12 digits too).
     fn text(self, s: &str, cap: usize, mac: Option<&Mac>) -> String {
+        self.masked(s, cap, mac, false)
+    }
+
+    /// `text`, null when it is empty once cleaned.
+    fn text_opt(self, s: &str, cap: usize, mac: Option<&Mac>) -> J {
+        let t = self.text(s, cap, mac);
+        if t.is_empty() { J::Null } else { J::Str(t) }
+    }
+
+    /// `text` for what a maker or a person wrote rather than a name a device made from its
+    /// address: a model (IPP's make-and-model, or sysDescr standing in for it), a printer's
+    /// location and comment. The known-address rule (`mask_own_digits`) and, known or not, only a
+    /// run of 6 or 12 hex digits standing alone in parentheses ("Model (1A2B3C)"): the tail rule
+    /// would garble a real model such as `CX622ade` or "Firmware 231015" (PRINT-N-9).
+    fn written(self, s: &str, cap: usize, mac: Option<&Mac>) -> String {
+        self.masked(s, cap, mac, true)
+    }
+
+    /// `written`, null when it is empty once cleaned.
+    fn written_opt(self, s: &str, cap: usize, mac: Option<&Mac>) -> J {
+        let t = self.written(s, cap, mac);
+        if t.is_empty() { J::Null } else { J::Str(t) }
+    }
+
+    fn masked(self, s: &str, cap: usize, mac: Option<&Mac>, written: bool) -> String {
         let t = said(s, cap);
         if self.private {
             return t;
@@ -836,13 +871,7 @@ impl Show {
             Some(m) => mask_own_digits(&t, m),
             None => t,
         };
-        mask_hex_tails(&t)
-    }
-
-    /// `text`, null when it is empty once cleaned.
-    fn text_opt(self, s: &str, cap: usize, mac: Option<&Mac>) -> J {
-        let t = self.text(s, cap, mac);
-        if t.is_empty() { J::Null } else { J::Str(t) }
+        mask_hex_runs(&t, written)
     }
 
     /// An address: IPv4 as it is, IPv6 masked unless `--private` when it tells where (global or
@@ -889,11 +918,15 @@ fn mask_own_digits(n: &str, m: &Mac) -> String {
 /// a word (nothing alphanumeric after it) and starts one or follows letters that are no hex digit
 /// (`BRN`, `NPI`, `HP`, `EPSON`, `KM`, `RNP`, `XRX`, "(", "-"), made x: the names a printer makes
 /// from its hardware address when that address is not known here. Model numbers ("HL-L2350DW",
-/// "GX6000", "M404") have shorter runs and stay.
-fn mask_hex_tails(n: &str) -> String {
+/// "GX6000", "M404") have shorter runs and stay. Samsung's `SEC` + the whole address is a run of
+/// 14 (the `EC` of `SEC` is hex too): its last 12 are made x. With `parenthesised_only` (a model,
+/// a location, a comment: `Show::written`) only a run of 6 or 12 standing alone in parentheses
+/// ("Model (1A2B3C)") is made x.
+fn mask_hex_runs(n: &str, parenthesised_only: bool) -> String {
     let c: Vec<char> = n.chars().collect();
     let mut out = c.clone();
     let mut i = 0;
+    let digit = |r: &[char]| r.iter().any(char::is_ascii_digit);
     while i < c.len() {
         if !c[i].is_ascii_hexdigit() {
             i += 1;
@@ -906,8 +939,13 @@ fn mask_hex_tails(n: &str) -> String {
         let len = i - start;
         let ends_word = i == c.len() || !c[i].is_alphanumeric();
         let starts_ok = start == 0 || !c[start - 1].is_ascii_digit();
-        if (len == 6 || len == 12) && ends_word && starts_ok && c[start..i].iter().any(char::is_ascii_digit) {
+        let parenthesised = start > 0 && c[start - 1] == '(' && c.get(i) == Some(&')');
+        // `SEC` starting a word, then the 12 digits of an address.
+        let sec = len == 14 && start > 0 && c[start - 1].eq_ignore_ascii_case(&'S') && (start == 1 || !c[start - 2].is_alphanumeric()) && c[start].eq_ignore_ascii_case(&'E') && c[start + 1].eq_ignore_ascii_case(&'C');
+        if (len == 6 || len == 12) && ends_word && starts_ok && digit(&c[start..i]) && (parenthesised || !parenthesised_only) {
             out[start..i].iter_mut().for_each(|x| *x = 'x');
+        } else if sec && ends_word && !parenthesised_only && digit(&c[start + 2..i]) {
+            out[start + 2..i].iter_mut().for_each(|x| *x = 'x');
         }
     }
     out.into_iter().collect()
@@ -1025,10 +1063,84 @@ const FLOOR_CAP: u64 = 64 * 1024;
 const FLOOR_LOCK: &str = "cli-network.lock";
 const FLOOR_FILE: &str = "cli-network-floor.json";
 
-/// The lock every command that sends holds while it sends: a file in the app's own data folder,
-/// opened with no sharing and deleted when its handle closes (a killed command lets go by itself).
+/// The lock every command that sends holds while it sends: `cli-network.lock` in the app's own
+/// data folder, taken through that folder held as itself (`OwnFolder::lock`: the file opened as
+/// itself, a link or a hard link refused, no sharing, deleted on close as itself and never a
+/// link's target; a killed command lets go by itself). The folder stays held as long as the lock,
+/// so it cannot be swapped meanwhile.
 struct NetLock {
-    _file: std::fs::File,
+    _lock: guard::Lock,
+    _folder: guard::OwnFolder,
+}
+
+/// The sentences of a pacing record that could not be kept: Windows' error (`io`), or a refusal
+/// with the guard's word (a link on the way down from the data folder or in a file's place, not
+/// one of this PC's own disks). Either way nothing is sent: the commands never send unpaced.
+const PACING_IO: &str = "The command line could not keep its pacing record in VibePrint's data folder, so nothing was sent.";
+const PACING_REFUSED: &str = "VibePrint's data folder or its pacing record could not be held as itself (a link on the way or in its place, or not on this PC's own disks), so nothing was sent.";
+
+fn pacing_io(detail: String) -> Failure {
+    Failure::new("io", PACING_IO).with_state("lock_failed").with_detail(detail)
+}
+
+fn pacing_refused(word: &'static str) -> Failure {
+    Failure::new("refused", PACING_REFUSED).with_state(word)
+}
+
+/// `own_folder`'s refusal of the data folder (audit C-Print-1): its own word.
+fn folder_refused(r: guard::WalkRefusal) -> Failure {
+    use guard::WalkRefusal as W;
+    match r {
+        W::Missing { .. } => Failure::new("not_found", "A folder above VibePrint's data folder is not there, so the pacing record could not be kept and nothing was sent."),
+        W::Os(c) => Failure::new("io", PACING_IO).with_state("unknown_folder").with_detail(core::os_words(&std::io::Error::from_raw_os_error(c as i32))),
+        W::Changed => pacing_io(r.word().to_string()),
+        r => pacing_refused(r.word()),
+    }
+}
+
+/// A held operation's refusal on the lock or the record (audit C-Print-2, C-Print-3): its own
+/// word, Windows' error as `io`.
+fn at_refused(e: guard::AtError) -> Failure {
+    use guard::AtError as A;
+    match e {
+        A::Io(e) => pacing_io(core::os_words(&e)),
+        A::Missing | A::Busy => pacing_io(e.word().to_string()),
+        e => pacing_refused(e.word()),
+    }
+}
+
+/// How many names the open file has (1 for a file of the app's own; more for a hard link: another
+/// name of a file that may be anyone's). None when Windows does not say.
+fn names_of(f: &std::fs::File) -> Option<u32> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+    // SAFETY: an all-zero BY_HANDLE_FILE_INFORMATION is a valid value of the plain C struct.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: the open file's handle, valid while `f` lives, and a struct of the right type.
+    (unsafe { GetFileInformationByHandle(f.as_raw_handle() as _, &mut info) } != 0).then_some(info.nNumberOfLinks)
+}
+
+/// The floor's record, read through the held folder (audit B-Print-1): opened as itself
+/// (`open_at`: a link of any kind, a folder or a placeholder refused, never followed), a hard link
+/// refused (`link`), at most `FLOOR_CAP` bytes as `read_capped_at` reads. Not there: empty. Over
+/// the cap: garbage, read as empty.
+fn read_floor(own: &guard::OwnFolder) -> Result<Vec<u8>, Failure> {
+    use guard::ReadRefusal as R;
+    use std::io::Read as _;
+    let file = match guard::open_at(own.held(), OsStr::new(FLOOR_FILE)) {
+        Ok(f) => f,
+        Err(R::Missing | R::TooBig) => return Ok(Vec::new()),
+        Err(R::Io(e)) => return Err(pacing_io(core::os_words(&e))),
+        Err(r) => return Err(pacing_refused(r.word())),
+    };
+    match names_of(&file) {
+        Some(1) => {}
+        Some(_) => return Err(pacing_refused("link")),
+        None => return Err(pacing_io(core::os_words(&std::io::Error::last_os_error()))),
+    }
+    let mut bytes = Vec::new();
+    file.take(FLOOR_CAP + 1).read_to_end(&mut bytes).map_err(|e| pacing_io(core::os_words(&e)))?;
+    Ok(if bytes.len() as u64 > FLOOR_CAP { Vec::new() } else { bytes })
 }
 
 /// Take the network lock and the floor for `key` (`find`, `status`, `probe:<address>`), before
@@ -1037,33 +1149,21 @@ struct NetLock {
 /// `error.items`). The run is recorded (read, changed, written whole) under the lock before the
 /// lock is handed back, so a command killed while it sends still counts. A record that is
 /// garbage reads as empty; a time in the future is ignored; old records go.
+///
+/// Everything goes through the app's data folder held as itself (`cli_guard::own_folder`: walked
+/// from the drive down, made by handle when missing, no link taken from the data folder on): the
+/// lock and the record are opened, read, written and renamed by that folder's handle, never by
+/// name. A refused folder, lock or record is a refusal with the guard's word, and nothing is sent.
 fn take_floor(svc: &Services, key: &str, floor_ms: i64) -> Result<NetLock, Failure> {
-    use std::io::{Read as _, Write as _};
-    use std::os::windows::fs::OpenOptionsExt;
-    let failed = |e: std::io::Error| Failure::new("io", "The command line could not keep its pacing record in VibePrint's data folder, so nothing was sent.").with_state("lock_failed").with_detail(core::os_words(&e));
-    let dir = &svc.paths.local_data;
-    std::fs::create_dir_all(dir).map_err(failed)?;
-    // The app's own folder as the path rule takes it, and a folder by what is there (a link that
-    // leads elsewhere is refused).
-    let folder = guard::check_path(dir, &svc.cwd, svc).map_err(|r| Failure::new("io", "The command line could not keep its pacing record in VibePrint's data folder, so nothing was sent.").with_state("lock_failed").with_detail(r.word()))?;
-    if (svc.probe)(&folder) != guard::Probe::Folder {
-        return Err(Failure::new("io", "The command line could not keep its pacing record in VibePrint's data folder, so nothing was sent.").with_state("lock_failed"));
-    }
-    let base = folder.as_path().to_path_buf();
-    // FILE_FLAG_DELETE_ON_CLOSE, no sharing.
-    let file = match std::fs::OpenOptions::new().write(true).create(true).truncate(false).share_mode(0).custom_flags(0x0400_0000).open(base.join(FLOOR_LOCK)) {
-        Ok(f) => f,
-        Err(e) if e.raw_os_error() == Some(32) => return Err(Failure::new("busy", "Another VibePrint command line is asking the network right now, so nothing was sent.").with_state("in_use")),
-        Err(e) => return Err(failed(e)),
+    let own = guard::own_folder(&svc.paths.local_data, &[], true).map_err(folder_refused)?;
+    let lock = match own.lock(FLOOR_LOCK) {
+        Ok(l) => l,
+        Err(guard::AtError::Busy) => return Err(Failure::new("busy", "Another VibePrint command line is asking the network right now, so nothing was sent.").with_state("in_use")),
+        Err(e) => return Err(at_refused(e)),
     };
-    let lock = NetLock { _file: file };
-    let path = base.join(FLOOR_FILE);
-    let mut bytes = Vec::new();
-    if let Ok(f) = std::fs::File::open(&path) {
-        let _ = f.take(FLOOR_CAP + 1).read_to_end(&mut bytes);
-    }
+    let bytes = read_floor(&own)?;
     let now = svc.now();
-    let mut record: std::collections::BTreeMap<String, i64> = if bytes.len() as u64 > FLOOR_CAP { Default::default() } else { serde_json::from_slice(&bytes).unwrap_or_default() };
+    let mut record: std::collections::BTreeMap<String, i64> = serde_json::from_slice(&bytes).unwrap_or_default();
     record.retain(|_, t| *t <= now && now - *t < FLOOR_KEEP_MS);
     if let Some(t) = record.get(key)
         && now - t < floor_ms
@@ -1073,14 +1173,10 @@ fn take_floor(svc: &Services, key: &str, floor_ms: i64) -> Result<NetLock, Failu
     }
     record.insert(key.to_string(), now);
     let body = serde_json::to_vec(&record).unwrap_or_default();
-    // One holder of the lock at a time writes it: one name will do.
-    let tmp = base.join("cli-network-floor.tmp");
-    let written = std::fs::File::create(&tmp).and_then(|mut f| f.write_all(&body).and_then(|_| f.sync_all())).and_then(|_| std::fs::rename(&tmp, &path));
-    if let Err(e) = written {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(failed(e));
-    }
-    Ok(lock)
+    // Written whole by the held folder's handle (a temporary file made there, renamed over the
+    // record by handle; a link at the record's name loses its name, its target is never written).
+    own.write(FLOOR_FILE, &body, true).map_err(at_refused)?;
+    Ok(NetLock { _lock: lock, _folder: own })
 }
 
 // ---------- status ----------
@@ -1304,7 +1400,7 @@ fn answers_pairs(a: &Answers, show: Show, keys: &mut Keys, known: Option<Mac>) -
         Some(o) => ipp_json(o, show, mac.as_ref()),
     };
     let snmp = snmp_json(&a.snmp, show, mac.as_ref());
-    let model = a.model().map(|m| show.text(&m, NAME_CAP, mac.as_ref()));
+    let model = a.model().map(|m| show.written(&m, NAME_CAP, mac.as_ref()));
     vec![
         ("answers".into(), J::from(a.answers())),
         ("ping".into(), ping),
@@ -1332,7 +1428,7 @@ fn ipp_json(o: &crate::ipp::Outcome, show: Show, mac: Option<&Mac>) -> J {
                     None => None,
                 },
                 "reasons" => J::Arr(x.reasons.iter().take(REASONS_LISTED).map(|r| J::Str(said(r, REASON_CAP))).collect()),
-                "model" => x.make_model.as_deref().map(|m| show.text(m, NAME_CAP, mac)),
+                "model" => x.make_model.as_deref().map(|m| show.written(m, NAME_CAP, mac)),
                 "supplies" => J::Arr(x.markers.iter().take(SUPPLIES_LISTED).map(|(name, level)| {
                     obj! {
                         "name" => said_opt(name, NAME_CAP),
@@ -1500,8 +1596,8 @@ fn printer_json(v: &PrinterView, a: &StatusArgs, keys: &mut Keys, svc: &Services
         "status" => if p.connection { J::Arr(Vec::new()) } else { bits(p.status, &PRINTER_BITS) },
         "use_offline" => p.work_offline(),
         "shared_by" => if p.connection { said_opt(p.server.trim_start_matches('\\'), NAME_CAP) } else { J::Null },
-        "location" => show.text_opt(&p.location, DESCR_CAP, device_mac.as_ref()),
-        "comment" => show.text_opt(&p.comment, DESCR_CAP, device_mac.as_ref()),
+        "location" => show.written_opt(&p.location, DESCR_CAP, device_mac.as_ref()),
+        "comment" => show.written_opt(&p.comment, DESCR_CAP, device_mac.as_ref()),
         "jobs" => if p.connection { None } else { Some(p.jobs) },
     };
     // ---- the port ----
@@ -1974,7 +2070,7 @@ fn find_cmd(private: bool, p: &core::Parsed, svc: &Services) -> Outcome<J> {
                 "ip" => f.ip.map(|i| i.to_string()),
                 "v6_count" => f.v6.len(),
                 "name" => show.text_opt(&f.name, NAME_CAP, f.mac.as_ref()),
-                "model" => f.model.as_deref().map(|m| show.text(m, NAME_CAP, f.mac.as_ref())),
+                "model" => f.model.as_deref().map(|m| show.written(m, NAME_CAP, f.mac.as_ref())),
                 "mac" => f.mac.map(|m| show.mac(&m)),
                 "mac_key" => f.mac.and_then(|m| keys.key(&m)),
                 "maker" => f.mac.and_then(|m| show.maker(&m)),
