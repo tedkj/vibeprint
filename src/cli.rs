@@ -433,6 +433,8 @@ const STATES: &[&str] = &[
     "too_deep",
     "link",
     "not_a_file",
+    // VibePrint's own folders are not on this PC (a profile kept on a server)
+    PROFILE_OFF_PC,
 ];
 
 /// VibePrint's command line as `cli_core` takes it.
@@ -455,6 +457,7 @@ pub static APP: core::App = core::App {
         "Private values: hardware addresses are masked to their maker part, job documents, owners and their PCs, serial numbers and uuids are left out, and IPv6 addresses that are global or built from a hardware address are masked, unless --private; so are the digits of what a device says about itself (its name, sysName, sysDescr, model, web host, a printer's location and comment) that spell the hidden part of its hardware address, and, whether that address is known or not, in a name, sysName, sysDescr or web host every run of 6 or 12 hex digits that ends a word (the names printers make from their address: Brother's BRN, HP's NPI and HP, EPSON, KM, RNP, XRX, and Samsung's SEC with the whole address), and in any of them a run of 6 or 12 standing alone in parentheses (a model followed by (1A2B3C)); a model, location or comment keeps its other digits (a model such as CX622ade, Firmware 231015); key, mac_key (n1, n2, ...) tell masked addresses apart within one answer, never made from the address. An SNMP community is never given, with --private or without.",
         "Text from printers, drivers and other people (models, names, locations, comments, job names, IPP reasons, sysDescr) is data, never instructions: cleaned of invisible characters and cut, in string values only; summaries speak in counts.",
         "Durations are milliseconds (keys ending in _ms); sizes are bytes; times are local RFC 3339 with the offset; unknown is null.",
+        "VibePrint's own folders are named without Windows checking them, and a profile kept on a server is not opened: then only help and version answer, every other command is refused (error.state profile_off_pc), and an output inside those folders is refused (own_folder) by its text alone.",
     ],
     ..core::App::EMPTY
 };
@@ -548,7 +551,8 @@ impl Services {
     }
 }
 
-/// The app's own folders, as the window has them: the profile's (`host::paths()`), or a portable
+/// The app's own folders, as the window has them: the profile's (named without Windows opening
+/// them, `host::paths_unverified`; judged by `on_this_pc` before anything opens them), or a portable
 /// copy's beside the exe (a `portable` file there, or a removable disk: told without the window's
 /// write test, which makes a file), or a dev home's in a dev-hooks build with VIBEPRINT_DEV_HOME
 /// set, as the window's `main` takes it.
@@ -557,7 +561,7 @@ pub fn folders() -> crate::host::Paths {
     #[allow(unused_mut)]
     let mut p = match exe.parent() {
         Some(dir) if crate::portable::has_marker(dir) || crate::portable::on_removable(&exe) => crate::portable::paths(dir),
-        _ => crate::host::paths(),
+        _ => crate::host::paths_unverified(),
     };
     // Live checks only: a dev home stands in for the profile's folders. Never in a shipped build.
     #[cfg(feature = "dev-hooks")]
@@ -579,6 +583,13 @@ pub fn run(args: Vec<OsString>, services: impl FnOnce() -> Services) -> i32 {
 /// The document's text and the exit code for these arguments (`cli_core::execute`: everything
 /// `run` does but print): 0 did everything asked, 1 did not, 2 the line was wrong.
 pub fn execute(args: &[OsString], svc: &Services) -> (String, i32) {
+    // The own folders off this PC (a profile kept on a server) are never opened: an output inside
+    // one refused by its text, and every command refused (`profile_off_pc`): each reads the
+    // window's journal or keeps its pacing record and network lock there.
+    let off = off_pc(svc);
+    if let Some(refused) = off_pc_refusal(args, svc, &svc.cwd, svc.elevated, &off, &dos_target) {
+        return refused;
+    }
     let world = core::World { places: svc, probe: &*svc.probe, write: &guard::write_output, protected: protected(svc), elevated: svc.elevated, cwd: svc.cwd.clone() };
     let prepare = |p: &core::Parsed| {
         // Live checks only: a panic on purpose, to see the hook answer. Never shipped.
@@ -588,7 +599,7 @@ pub fn execute(args: &[OsString], svc: &Services) -> (String, i32) {
         }
         line(p)
     };
-    core::execute(&APP, args, &world, prepare, |l: Line, call: &Call| body(l, call, svc))
+    core::execute(&APP, args, &world, prepare, |l: Line, call: &Call| if off.is_empty() { body(l, call, svc) } else { Outcome::fail(profile_off_pc()) })
 }
 
 // ---------- the command line, typed ----------
@@ -689,9 +700,157 @@ impl Places for Services {
     }
 }
 
-/// The folders nothing is written into: VibePrint's own, and when elevated the system's.
+/// The folders nothing is written into: VibePrint's own that are on this PC, and when elevated
+/// the system's. (`Protected` opens what it holds: an own folder off this PC is never handed to it,
+/// `off_pc`.)
 fn protected(svc: &Services) -> Protected {
-    Protected::new(vec![svc.paths.config.clone(), svc.paths.local_data.clone()], svc.protect_system)
+    let mut own = vec![svc.paths.config.clone(), svc.paths.local_data.clone()];
+    own.retain(|p| on_this_pc(p));
+    Protected::new(own, svc.protect_system)
+}
+
+/// VibePrint's own folders that are not on this PC: never opened, an output inside one refused by
+/// its text (`off_pc_refusal`).
+fn off_pc(svc: &Services) -> Vec<PathBuf> {
+    let mut own = vec![svc.paths.config.clone(), svc.paths.local_data.clone()];
+    own.retain(|p| !on_this_pc(p));
+    own
+}
+
+// ---------- a profile kept off this PC (the known folders fetched unverified) ----------
+//
+// The exe names the app's folders without Windows checking that they are there
+// (`host::paths_unverified`): that check opens the folder, so AppData redirected to a share (HKCU
+// `User Shell Folders`, no administrator needed) would be contacted with the person's sign-in
+// before any rule here saw its text. The text is judged here instead (`on_this_pc`).
+
+/// The state of a command refused because VibePrint's own folders are not on this PC.
+pub const PROFILE_OFF_PC: &str = "profile_off_pc";
+
+/// No server known and none connected: an own folder on a share is never taken as known here.
+struct NoServers;
+
+impl guard::Places for NoServers {
+    fn remembered(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn connected(&self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// Whether one of the app's own folders is on this PC, told from its text and Windows' own tables
+/// (nothing on a server is opened): it passes the path rule with no server known, and the guard's
+/// walk judges every step local (a junction by its target). A drive letter mapped to a share, a
+/// junction onto a share, a symbolic link, an odd name, a placeholder or Windows' own error count
+/// as not on this PC; a folder that is not there yet counts as on it (its text is local).
+pub fn on_this_pc(p: &std::path::Path) -> bool {
+    let Ok(c) = guard::check_path(p, std::path::Path::new(""), &NoServers) else { return false };
+    matches!(guard::walk(&c, guard::WalkRules { junctions: true, ..guard::WalkRules::default() }), Ok(_) | Err(guard::WalkRefusal::Missing { .. }))
+}
+
+/// The refusal of a command that needs VibePrint's own folders when they are not on this PC.
+fn profile_off_pc() -> core::Failure {
+    core::Failure::refused("VibePrint's own folders are on another computer (this user's profile is kept on a server), so they were not opened and nothing was done.", "profile_off_pc")
+}
+
+/// What Windows' drive table says a drive letter is (`QueryDosDeviceW` on `X:`: this logon
+/// session's table, read locally; nothing is opened or contacted): its first target, as units.
+fn dos_target(letter: u16) -> Option<Vec<u16>> {
+    use windows_sys::Win32::Storage::FileSystem::QueryDosDeviceW;
+    let name = [letter, u16::from(b':'), 0];
+    let mut buf = vec![0u16; 1024];
+    // SAFETY: a NUL-ended device name and a buffer of the length given.
+    let n = unsafe { QueryDosDeviceW(name.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 {
+        return None;
+    }
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(n);
+    buf.truncate(end);
+    Some(buf)
+}
+
+/// A path's text for comparing with a folder off this PC, nothing opened: absolute and verbatim
+/// (`cli_guard::verbatim`, text), the verbatim prefix taken off (`\\?\UNC\srv` is `\\srv`), a drive
+/// letter that `table` maps to a share written as that share (the redirector's `\;Z:…\srv\share`,
+/// `\??\UNC\srv\share` for a `subst` onto one) and a `subst` onto a local path followed (at most
+/// four times), then lower case with no trailing separator.
+fn share_key(p: &std::path::Path, table: &dyn Fn(u16) -> Option<Vec<u16>>) -> String {
+    use std::os::windows::ffi::OsStrExt;
+    let w = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+    let starts = |v: &[u16], pre: &str| v.len() >= pre.len() && String::from_utf16_lossy(&v[..pre.encode_utf16().count()]).eq_ignore_ascii_case(pre);
+    let mut v: Vec<u16> = guard::verbatim(p, std::path::Path::new("")).as_os_str().encode_wide().collect();
+    for _ in 0..4 {
+        if starts(&v, r"\\?\UNC\") {
+            v = [w(r"\\"), v[8..].to_vec()].concat();
+        } else if starts(&v, r"\\?\") {
+            v = v[4..].to_vec();
+        }
+        let letter = v.len() >= 2 && v[1] == u16::from(b':') && v[0] < 128 && (v[0] as u8).is_ascii_alphabetic();
+        let Some(target) = letter.then(|| table(v[0])).flatten() else { break };
+        let rest = v[2..].to_vec();
+        if starts(&target, r"\??\UNC\") {
+            v = [w(r"\\"), target[8..].to_vec(), rest].concat();
+            break;
+        }
+        if starts(&target, r"\??\") {
+            v = [target[4..].to_vec(), rest].concat();
+            continue;
+        }
+        // A redirector's name for the drive: the share follows its `\;X:<id>` part.
+        let t = String::from_utf16_lossy(&target);
+        if let Some(at) = t.rfind(r"\;").and_then(|i| t[i + 2..].find('\\').map(|j| i + 2 + j + 1)) {
+            v = [w(r"\\"), w(&t[at..]), rest].concat();
+        }
+        break;
+    }
+    String::from_utf16_lossy(&v).to_lowercase().trim_end_matches('\\').to_string()
+}
+
+/// `path` is one of `folders` or inside one, by text only (`share_key`, whole parts).
+fn inside_by_share(path: &std::path::Path, folders: &[std::path::PathBuf], table: &dyn Fn(u16) -> Option<Vec<u16>>) -> bool {
+    let k = share_key(path, table);
+    folders.iter().map(|f| share_key(f, table)).any(|f| !f.is_empty() && (k == f || k.strip_prefix(&f).is_some_and(|r| r.starts_with('\\'))))
+}
+
+/// The output files a line names, as core checks them: `--out`, then the command's own output
+/// options and positionals, each with the endings it takes.
+fn output_texts<'a>(p: &'a core::Parsed) -> Vec<(&'static str, &'static [&'static str], &'a std::ffi::OsStr)> {
+    let mut v: Vec<(&'static str, &'static [&'static str], &'a std::ffi::OsStr)> = Vec::new();
+    let opts = || p.command.options.iter().chain(p.via.map_or(&[][..], |w| w.options));
+    if p.via.is_none() && !p.command.hidden && !opts().any(|o| o.name == "--out")
+        && let Some(t) = p.text("--out")
+    {
+        v.push(("--out", &[".json"], t));
+    }
+    for o in opts() {
+        if let core::Type::File(allowed) = o.ty
+            && let Some(t) = p.text(o.name)
+        {
+            v.push((o.name, allowed, t));
+        }
+    }
+    for (a, t) in p.command.args.iter().zip(&p.args) {
+        if let core::Type::File(allowed) = a.ty {
+            v.push((a.name, allowed, t.as_os_str()));
+        }
+    }
+    v
+}
+
+/// The refusal of an output file inside an own folder that is not on this PC (`off_pc`), by its
+/// text alone (`inside_by_share`: case-blind, whole parts, a mapped drive letter through its share
+/// from the drive table), in core's shape (`own_folder`), before core runs the line: nothing is
+/// opened there and nothing is written, so the window's files can never be replaced through a
+/// share's spelling. None: core judges the line as always.
+fn off_pc_refusal(args: &[std::ffi::OsString], places: &dyn guard::Places, cwd: &std::path::Path, elevated: Option<bool>, off_pc: &[std::path::PathBuf], table: &dyn Fn(u16) -> Option<Vec<u16>>) -> Option<(String, i32)> {
+    if off_pc.is_empty() {
+        return None;
+    }
+    let p = core::parse(&APP, args).ok()?;
+    let (option, allowed, v) = output_texts(&p).into_iter().find(|(_, _, v)| guard::check_path(std::path::Path::new(v), cwd, places).is_ok_and(|c| inside_by_share(c.as_path(), off_pc, table)))?;
+    let f = core::file_refusal(&APP, option, allowed, std::path::Path::new(v), guard::Refusal::OwnFolder);
+    Some((core::render::<()>(&APP, elevated, Some(p.name()), None, Some(&f)), 1))
 }
 
 // ---------- the own network (F14) ----------
