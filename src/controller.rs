@@ -610,8 +610,10 @@ impl App {
         let journal = self.journal.clone();
         let (tx, rx) = channel::<()>();
         std::thread::spawn(move || {
+            // The journal before prefs, its lock waited for only briefly so a companion holding it
+            // cannot use up the two seconds (F17).
             if let Some(j) = journal {
-                j.flush();
+                j.flush_at_exit();
             }
             if let Some(store) = store {
                 store.flush();

@@ -7,6 +7,15 @@
 //! unwritten changes onto what it read, so another instance's prefs stay, even when this window
 //! started on defaults because the file could not be read then (R2-TRACE-1, R2-SCAN-1). Writes
 //! happen off the UI thread, whole or not at all.
+//!
+//! A `locked` store (journal.json: the window and VibePrint-cli.exe may both write it, F17) takes
+//! the journal's lock across processes (`crate::store_lock`) around every read-change-write, so
+//! a companion's write and this window's never interleave and a change chosen from the file (a
+//! new entry's id) is chosen from the file as it is then. Lock held by another for the whole
+//! wait: nothing is written; `change_unless_busy` answers why (its change taken back), other
+//! changes wait, as for a file that cannot be read now. No lock can be made there (a share, a
+//! folder the guard refuses): the window writes as it always did. A companion writes such a file
+//! only through `store_lock::update_locked` (cap `MAX_FILE`), never through this store.
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -45,6 +54,8 @@ pub struct Store<T> {
     fit: Option<Fit<T>>,
     /// Items `fit` dropped from written files that nobody has told the user about yet.
     trimmed: Arc<AtomicUsize>,
+    /// `locked`: every write takes the journal's lock across processes first.
+    locked: bool,
 }
 
 impl<T> Clone for Store<T> {
@@ -61,9 +72,14 @@ impl<T> Clone for Store<T> {
             memory: self.memory,
             fit: self.fit.clone(),
             trimmed: self.trimmed.clone(),
+            locked: self.locked,
         }
     }
 }
+
+/// Why a `locked` store's write did not happen while another program held the journal's lock for
+/// the whole wait (`blocked_words`).
+pub const BUSY: &str = "it was busy";
 
 /// A lock that a panic elsewhere does not turn into a second one (the test rigs flush in Drop).
 fn lock<X>(m: &Mutex<X>) -> MutexGuard<'_, X> {
@@ -155,7 +171,14 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
             memory: false,
             fit: None,
             trimmed: Default::default(),
+            locked: false,
         }
+    }
+
+    /// A file another process writes too (journal.json, F17): every write of this store takes the
+    /// journal's lock across processes first (`store_lock::for_window`).
+    pub fn locked(self) -> Store<T> {
+        Store { locked: true, ..self }
     }
 
     /// How a write that would pass `MAX_FILE` makes room. Without one such a write does not
@@ -208,7 +231,7 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
         if self.memory {
             return lock(&self.own).clone();
         }
-        let v = match read_capped(&self.path) {
+        let v = match self.read_now() {
             Ok(b) => parse(&b).unwrap_or_else(|| {
                 self.broken.store(true, Ordering::Relaxed);
                 self.noted.store(true, Ordering::SeqCst);
@@ -218,6 +241,40 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
         };
         *lock(&self.own) = v.clone();
         v
+    }
+
+    /// The file's bytes (at most `MAX_FILE` and one more), read without the lock. A companion puts
+    /// a `locked` store's file in place through a handle that keeps the new file to itself for a
+    /// moment after the rename, so a sharing violation there is read again after short pauses
+    /// (about 100 ms in all) before it counts as "cannot be read now"; any other store reads once,
+    /// as always.
+    fn read_now(&self) -> std::io::Result<Vec<u8>> {
+        let mut pauses = [2u64, 4, 8, 16, 30, 40].into_iter();
+        loop {
+            match read_capped(&self.path) {
+                Err(e) if self.locked && e.raw_os_error() == Some(32) => match pauses.next() {
+                    Some(ms) => std::thread::sleep(std::time::Duration::from_millis(ms)),
+                    None => return Err(e),
+                },
+                r => return r,
+            }
+        }
+    }
+
+    /// Whether the file is there but cannot be read right now, with `read_now`'s retry (a
+    /// companion's rename is not "cannot be read"). A memory store has no file: never.
+    pub fn unreadable_now(&self) -> bool {
+        !self.memory && matches!(self.read_now(), Err(e) if e.kind() != std::io::ErrorKind::NotFound)
+    }
+
+    /// Why a `locked` store's write did not happen, in words: `BUSY`, or the lock's own name
+    /// ("journal.json.lock is not VibePrint's; remove it") when a read-only hard link someone put
+    /// there sits at it (never touched).
+    pub fn blocked_words(&self, b: crate::store_lock::Blocked) -> String {
+        match b {
+            crate::store_lock::Blocked::Busy => BUSY.to_string(),
+            crate::store_lock::Blocked::NotOurs => format!("{}.lock is not VibePrint's; remove it", self.path.file_name().unwrap_or_default().to_string_lossy()),
+        }
     }
 
     /// `load` found the file garbled (the window tells the user).
@@ -238,17 +295,48 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
         self.flush();
     }
 
+    /// One change that must be in the file before the caller acts on what it records (a journal
+    /// entry "pending", F17): written now with whatever else waits. Err(Blocked): the journal's
+    /// lock stayed taken (or stuck) for the whole wait, or a file not the app's sits at its name:
+    /// the change is taken back out (it never lands later) and nothing was written. Otherwise as
+    /// `change`: Ok(true) when every change is in the file now (a memory store: always), Ok(false)
+    /// when they wait in memory (a file that cannot be read or written now).
+    pub fn change_unless_busy(&self, f: Change<T>) -> Result<bool, crate::store_lock::Blocked> {
+        let _w = lock(&self.write);
+        lock(&self.changes).push(f.clone());
+        if let Err(b) = self.write_changes(crate::store_lock::WINDOW_WAIT) {
+            lock(&self.changes).retain(|c| !Arc::ptr_eq(c, &f));
+            return Err(b);
+        }
+        Ok(lock(&self.changes).is_empty())
+    }
+
     /// Write the unwritten changes: read the file afresh, put every change onto it in order,
     /// write the result, and only then forget the changes. While the file cannot be read nothing
     /// is written and the changes wait for the next write (one still waiting at exit is lost:
     /// never this window's defaults over a file it could not read). A garbled file is kept aside
     /// first (never written over), and a garbled or missing one is replaced by this window's
-    /// own prefs with the changes.
+    /// own prefs with the changes. A `locked` store does all of it holding the journal's lock;
+    /// while another writer holds it (the whole wait) nothing is written and the changes wait.
     pub fn flush(&self) {
         let _w = lock(&self.write);
+        let _ = self.write_changes(crate::store_lock::WINDOW_WAIT);
+    }
+
+    /// `flush` at exit: a `locked` store waits for the journal's lock at most
+    /// `store_lock::EXIT_WAIT`, so the exit's two seconds still hold the other files' writes.
+    pub fn flush_at_exit(&self) {
+        let _w = lock(&self.write);
+        let _ = self.write_changes(crate::store_lock::EXIT_WAIT);
+    }
+
+    /// `flush` under the write lock, waiting at most `wait` for the journal's lock. Err(Blocked)
+    /// only when no lock could be held for a reason that is not lasting: every other way it ends
+    /// (written, or waiting for a file that cannot be read or written now) is Ok.
+    fn write_changes(&self, wait: std::time::Duration) -> Result<(), crate::store_lock::Blocked> {
         let n = lock(&self.changes).len();
         if n == 0 {
-            return;
+            return Ok(());
         }
         if self.memory {
             let todo: Vec<Change<T>> = lock(&self.changes).drain(..n).collect();
@@ -256,8 +344,11 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
             for f in &todo {
                 f(&mut own);
             }
-            return;
+            return Ok(());
         }
+        // Held until this returns: the read below, the changes and the write are one step for
+        // every other writer of the file.
+        let _held = if self.locked { crate::store_lock::for_window_within(&self.path, wait)? } else { None };
         let base = match read_capped(&self.path) {
             Ok(b) => match parse::<T>(&b) {
                 Some(v) => Some(v),
@@ -271,13 +362,13 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(lock(&self.own).clone()),
             Err(_) => None,
         };
-        let Some(mut v) = base else { return };
+        let Some(mut v) = base else { return Ok(()) };
         let todo: Vec<Change<T>> = lock(&self.changes)[..n].to_vec();
         for f in &todo {
             f(&mut v);
         }
         // Never more than a read takes (RIB-1): made to fit, or not written (the changes wait).
-        let Some((body, dropped)) = self.body(&mut v) else { return };
+        let Some((body, dropped)) = self.body(&mut v) else { return Ok(()) };
         if write_atomic(&self.path, &body).is_ok() {
             self.trimmed.fetch_add(dropped, Ordering::SeqCst);
             lock(&self.changes).drain(..n);
@@ -288,5 +379,6 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
             }
             self.noted.store(false, Ordering::SeqCst);
         }
+        Ok(())
     }
 }

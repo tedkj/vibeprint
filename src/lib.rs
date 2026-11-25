@@ -35,6 +35,9 @@ pub mod report;
 pub mod shd;
 pub mod snmp;
 pub mod status;
+/// The journal's lock across processes (F17), shared byte for byte with the other apps whose
+/// window and companion share a journal.
+pub mod store_lock;
 pub mod testpage;
 pub mod text;
 pub mod trust;

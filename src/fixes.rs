@@ -363,9 +363,11 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
         (FixKind::UseOnline, _) => (map(&[("offline", "on".into())]), map(&[("offline", "off".into())])),
         _ => (BTreeMap::new(), BTreeMap::new()),
     };
-    let id = journal::next_id(r.entries, (r.now.max(0) as u64) * 1000);
+    // Its id is chosen when the pending entry is written, under the journal's lock, from the file
+    // as it is then (F17: an entry VibePrint-cli.exe added the same millisecond keeps its own).
+    let id_floor = (r.now.max(0) as u64) * 1000;
     let mut entry = Entry {
-        id,
+        id: 0,
         at: r.now,
         fix: fix_name.into(),
         printer: match (&undo, kind) {
@@ -378,14 +380,34 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
         state: "pending".into(),
         note: String::new(),
         undoes: undo.as_ref().map(|(e, _)| e.id),
+        // While pending: this window, so no other VibePrint program settles it meanwhile.
+        owner: journal::Owner::me(),
     };
-    let write = |e: Entry| {
+    // An outcome (no owner kept once it is no longer pending): written when it can be.
+    let write = |mut e: Entry| {
+        if e.state != "pending" {
+            e.owner = None;
+        }
         if let Some(j) = r.journal {
             let pc = r.machine.to_string();
             j.change(Arc::new(move |jj: &mut Journal| jj.put(&pc, e.clone())));
         }
     };
-    write(entry.clone());
+    // The pending entry is on disk before the fix runs, or the fix is not run: while the
+    // journal's lock stays taken (another VibePrint program writing it) or a file not VibePrint's
+    // sits at its name, nothing is done (F17). A journal that cannot be written for another reason
+    // (a read-only stick, a file unreadable now) keeps the entry in memory, as always.
+    entry.id = journal::next_id(r.entries, id_floor);
+    if let Some(j) = r.journal {
+        let (first, chosen) = journal::add_new(r.machine, entry.clone(), id_floor);
+        if let Err(b) = j.change_unless_busy(first) {
+            return (FixOutcome::NotDone(format!("Not done: journal.json could not be written first ({}). Try again.", j.blocked_words(b))), None, false, None);
+        }
+        // Not written yet (it waits in memory): it keeps the id from the entries read, which its
+        // waiting change then uses too.
+        let _ = chosen.compare_exchange(0, entry.id, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst);
+        entry.id = chosen.load(std::sync::atomic::Ordering::SeqCst);
+    }
     // Do it.
     let helper = |job: Job, p: Params| {
         if !helper_takes(job, &p) {
