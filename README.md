@@ -56,13 +56,27 @@ end in `.json`, when its folder does not exist, when it would land in VibePrint'
 | `status [<printer>...] [--no-probe] [--private] [--jobs 20]` | The window's checkup, printer by printer and layer by layer: the Print Spooler, what Windows says, the port and where it points, what the device itself says, the driver, the queue, and the verdict (its state, the rule that decided it, the fix it points at) |
 | `find [--private]` | The window's Search the LAN, on this PC's own network only: printers that announce themselves and every address of each own subnet asked on the printer ports, matched to the printers installed here |
 | `probe <IP address> [--private]` | What a device at one address says about itself as a printer (the window's Add by IP check), SNMP with the community `public` only |
-| `history [--private]` | The fixes the window made on this PC, newest first, read from its journal |
+| `plan <fix> [<printer>]` | What one of the window's fixes would do now, in the window's own confirm words, and what it is bound to; nothing is changed. `use-online` and `clear-my-jobs` are saved as a plan; the rest (`clear-queue`, `switch-tcp`, `point-at`, `snmp-off`, `restart-spooler`, `add`) need administrator rights and are previews only |
+| `apply <plan id>` | Carries out a `use-online` or `clear-my-jobs` plan once, changing only what is still exactly as planned |
+| `test-page <printer>` | The window's test page on one real printer, once per printer in 5 minutes |
+| `history [--private]` | The fixes made on this PC (by the window, or by `apply` and `test-page`), newest first, read from the window's journal, with the ones cut short marked |
 
-It only reads. Clearing a queue, setting a printer online, switching or pointing a port, the SNMP
-check, restarting the Print Spooler, adding a printer, Undo and the test page are done in the
-window. A printer name you give only picks from the printers Windows lists now; it is never handed
-to Windows as typed (a typed `\\server\printer` would make Windows contact that server). A
-connection to another PC's printer is listed from what Windows keeps, without asking that PC.
+It changes three things, never more, each the window's own call and each written to the window's
+journal before and after: `apply` of a `use-online` plan takes one printer of this PC out of
+"Use printer offline" with your own rights (when Windows says no, the answer is `needs_admin` and
+nothing else is tried); `apply` of a `clear-my-jobs` plan deletes your own jobs (your user name,
+from this PC, and your account's SID where Windows hands it over) from one queue, at most 100,
+and only the ones still exactly as planned (a deleted job is gone; there is no undo); `test-page`
+prints the window's page (no text of yours on it), never on a virtual printer (PDF, XPS, OneNote,
+Fax, a file port), never from an elevated shell, and says the job it queued, never that the page
+came out. A plan is good for 1 hour and is applied once. A command that is killed leaves its
+journal entry pending; the next `plan`, `apply` or `test-page` settles it by what Windows shows
+then. Clearing other users' jobs, switching or pointing a port, the SNMP check, restarting the Print
+Spooler, adding a printer and Undo stay in the window: the command line never asks for
+administrator rights. A printer name you give only picks from the printers Windows lists now; it is
+never handed to Windows as typed (a typed `\\server\printer` would make Windows contact that
+server). A connection to another PC's printer is listed from what Windows keeps, without asking
+that PC, and is never changed from here.
 
 What it sends: `status` asks each network printer on this PC's own network at the address its port
 points to, as the window does (3 pings, TCP connects to 9100, 631 and 515, one IPP question when
@@ -79,8 +93,9 @@ a special block. There is no `--outside`: a printer anywhere else is reported fr
 says. Every socket is on a port Windows picks, to send a question and read its reply: nothing
 listens. No option takes an SNMP community, a password or a key. The commands that send are paced:
 one at a time on the PC, one `find` a minute, a `status` that asks the printers every 10 s, one
-`probe` of an address every 5 s (`busy`, `too_soon` with `retry_after_ms`); the record of that is
-the one file the command line writes, in VibePrint's data folder.
+`probe` of an address every 5 s (`busy`, `too_soon` with `retry_after_ms`). Those pacing records,
+the test page's own, and the saved plans (kept 30 days) are the command line's own files, in
+VibePrint's data folder.
 
 Private values stay private: hardware addresses are masked to their maker part
 (`1C:7D:22:xx:xx:xx`, the maker named from those three bytes alone), and job documents, their
@@ -128,8 +143,8 @@ A real run (trimmed):
     ...
 ```
 
-It never prints, never changes a printer, a port, a driver, a queue or the Print Spooler, never
-writes the journal or the window's settings, opens no window or browser, never asks for
+Beyond those three changes it never changes a printer, a port, a driver, a queue or the Print
+Spooler, never writes the window's settings, opens no window or browser, never asks for
 administrator rights and never checks for updates. `VibePrint.exe` itself is unchanged.
 
 ## Download

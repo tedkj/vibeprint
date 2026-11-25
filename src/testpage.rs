@@ -23,6 +23,12 @@ pub const ALPHABET: [&str; 3] = ["ABCDEFGHIJKLMNOPQRSTUVWXYZ ÆØÅ ÄÖÜ", "ab
 /// Print the page on printer `name` (exact units). Blocks while the driver renders it: call on a
 /// worker.
 pub fn print(name: &[u16], text: &[String]) -> Result<(), String> {
+    print_job(name, text).map(|_| ())
+}
+
+/// `print`, with the id of the job the spooler queued it as (what `StartDocW` answers): the
+/// command line says which job it queued, and never that the page came out.
+pub fn print_job(name: &[u16], text: &[String]) -> Result<u32, String> {
     use windows_sys::Win32::Graphics::Gdi::*;
     use windows_sys::Win32::Storage::Xps::*;
     let mut device = name.to_vec();
@@ -44,7 +50,8 @@ pub fn print(name: &[u16], text: &[String]) -> Result<(), String> {
     let doc_name = crate::host::wide("VibePrint test page");
     let info = DOCINFOW { cbSize: size_of::<DOCINFOW>() as i32, lpszDocName: doc_name.as_ptr(), lpszOutput: std::ptr::null(), lpszDatatype: std::ptr::null(), fwType: 0 };
     // SAFETY: the DC above and a DOCINFOW whose strings outlive the call.
-    if unsafe { StartDocW(dc.0, &info) } <= 0 {
+    let job = unsafe { StartDocW(dc.0, &info) };
+    if job <= 0 {
         return Err(format!("the spooler did not take the page ({})", std::io::Error::last_os_error()));
     }
     // SAFETY: GDI calls on the DC; the font is selected out and deleted before the DC goes.
@@ -107,5 +114,5 @@ pub fn print(name: &[u16], text: &[String]) -> Result<(), String> {
             return Err(format!("the spooler did not finish the page ({})", std::io::Error::last_os_error()));
         }
     }
-    Ok(())
+    Ok(job as u32)
 }
