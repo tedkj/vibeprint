@@ -770,6 +770,28 @@ impl FakeSystem {
         lock(&self.s).reads
     }
 
+    /// The helper's work for `job`, over this PC's printers as its spooler, as the helper's own
+    /// frames (no Hello): the command line's in-process route in the tests. What the job changed
+    /// is taken back into the PC (a purge that went through empties the scripted queue, as `job`).
+    pub fn work_frames(&self, job: Job, nonce: &[u8; 16], p: &Params) -> Vec<u8> {
+        lock(&self.s).jobs_asked.push((job, p.clone()));
+        let spool = self.spool();
+        let bytes = crate::helper::work(&spool, job, nonce, p);
+        self.take_back(&spool);
+        let done = crate::helper::Decoder::new(*nonce).push(&[crate::helper::hello(1), bytes.clone()].concat()).is_ok_and(|m| m.iter().any(|m| matches!(m, crate::helper::Msg::Done(_))));
+        if done
+            && job == Job::QueueClear
+            && let Some(name) = &p.printer
+        {
+            let mut s = lock(&self.s);
+            if let Some(i) = s.printers.iter_mut().find(|i| &i.printer.name == name) {
+                i.jobs = Ok(vec![]);
+                i.printer.status &= !crate::printers::PRINTER_STATUS_ERROR;
+            }
+        }
+        bytes
+    }
+
     /// The PC's printers as the helper's spooler (to run a job over).
     fn spool(&self) -> FakeSpool {
         let s = lock(&self.s);

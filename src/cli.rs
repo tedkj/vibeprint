@@ -6,41 +6,49 @@
 //! The readers: `status` is the window's checkup, printer by printer and layer by layer (the
 //! Print Spooler, what Windows says, the port, the device itself, the driver, the queue), put
 //! together by the window's own composition (`checkup::rows`, the same code the window's list
-//! comes from) over one read of the spooler that asks no print server (`checkup::read_local`) and
-//! the window's probe (`probe::ask`). `find` is the window's Search the LAN (`find::run`) on this
-//! PC's own network only, `probe` the Add by IP check of one address, `history` the window's
-//! journal of fixes.
+//! comes from) over the window's own read of the spooler (`checkup::read_now`, which asks the PCs
+//! sharing a printer for its state and queue, as the window does) and the window's probe
+//! (`probe::ask`). `find` is the window's Search the LAN (`find::run`) on this PC's own network
+//! only, `probe` the Add by IP check of one address, `drivers` the Add by IP dialog's driver list,
+//! `history` the window's journal of fixes.
 //!
-//! The writers (PLAN.md's VibePrint block, F19, F22, F23): `plan <fix> <printer>` shows any of
-//! the window's fixes in the window's own confirm words (`fixes::plan`) and changes nothing; only
-//! two are ever carried out here, by `apply <plan id>`: `use-online` (the window's unelevated
-//! `SetPrinter`: the printer's level 2 record with the Use Printer Offline bit cleared,
-//! `xcv::RealSpool::clear_attributes`, what `controller::Real::set_online` calls) and
-//! `clear-my-jobs` (the first step of the window's Clear queue: each of this account's own jobs
-//! deleted with `queue::sys::delete_job`, one `SetJob` delete each). Every other fix needs
-//! administrator rights and is a preview (`needs_admin`); there is no Undo and no driver list.
-//! `test-page` prints the window's own page (`testpage::lines`, `testpage::print_job`) on one
-//! real printer, at most once per printer in 5 minutes, never from an elevated shell. Each of
-//! these is written to the window's journal before it is done and after (`store_lock::
-//! update_locked`, with this process as the pending entry's owner); a killed command's entry is
-//! settled by the next writer by what Windows shows then. The PC is reached through `Pc`, whose
-//! only writes are those three (tests/pe.rs reads the exe's import table).
+//! The writers, at the window's parity (the owner's direction of 2026-11-25): `plan <fix>` shows
+//! any of the window's fixes in the window's own confirm words (`fixes::plan`), checks what the
+//! window checks first (a typed address is probed and must answer as a printer, the device there
+//! not another one; a driver must be one Windows has), saves it and changes nothing; `apply <plan
+//! id>` carries it out once. `use-online` and `clear-my-jobs` are the window's unelevated calls
+//! (`xcv::RealSpool::clear_attributes`, `queue::sys::delete_job`), from any shell; every other fix,
+//! and `undo <entry>`, goes through the window's own run (`fixes::run`: read again, refuse what
+//! changed, journal pending, do it, journal the outcome) with a `System` whose administrator step
+//! is the helper's own job function (`helper::work`, after the helper's own request check
+//! `helper::parse_request`) called in this process, and only when this process's token is
+//! already elevated: the shell's elevation was the person's yes. Unelevated, those fixes answer
+//! `needs_admin`; nothing here raises a prompt, starts the helper or reaches its pipe (tests/pe.rs).
+//! The two jobs that stop the Print Spooler (the queue's purge, the spooler's restart) run in a
+//! detached copy of this exe (`cli_runs`), the run file standing in for the helper's pipe (the
+//! request in, the helper's frames out, decoded by `helper::Decoder` as the window decodes the
+//! pipe), so a killed command never leaves the spooler stopped. `test-page` prints the window's
+//! page (`testpage::lines`, `testpage::print_job`), at most 12 a day per printer and per port.
+//! Each change is written to the window's journal before and after (`store_lock::update_locked`,
+//! this process the pending entry's owner); a killed command's entry is settled by the next writer
+//! by what Windows shows then.
 //!
 //! Names that are routes (F13): a printer argument only picks from the printers Windows lists
 //! now, matched by its name as Windows has it; it is never handed to Windows as typed (a typed
 //! `\\server\printer` would make Windows contact that server with the user's sign-in). A
-//! connection to another PC's printer is reported from what Windows lists without asking its
-//! server; its own state, driver and queue are not asked (`not_asked`, `server_connection`), and
-//! nothing is ever written to it (`needs_window`): the writers change local queues only.
+//! connection to another PC's printer is one Windows lists: its state and queue are asked of the
+//! PC sharing it, as the window asks; of the writers only `clear-my-jobs` reaches it (this
+//! account's own jobs, as the window's Clear my jobs).
 //!
-//! What it sends (F14, F8): a printer or address is asked only when it is on this PC's own
-//! network (an up adapter's subnet that Windows flags a hardware interface, Ethernet or Wi-Fi, no
-//! VPN, virtual switch or tether by its driver's words; not link-local, CGNAT or a special block),
-//! or is this PC; `find` searches only such subnets. Every socket is on a port Windows picks, to
-//! send a question and read its reply; nothing listens and nothing joins a multicast group
-//! (mdns.rs sends its browse to 224.0.0.251 from such a port and reads the answers sent back).
-//! SNMP is v1 GET and GETNEXT only (`snmp::request` cannot build anything else); a probe of a
-//! typed address asks with the community `public` only, and no option takes a community.
+//! What it sends (F14, F8): `status` asks every network printer at the address its port names
+//! (an administrator set it), on any subnet, as the window does; `probe` asks any unicast IPv4
+//! address the window's Add by IP takes (or this PC); `find` searches only this PC's own subnets
+//! (an up adapter Windows flags a hardware interface, Ethernet or Wi-Fi, no VPN, virtual switch or
+//! tether). Every socket is on a port Windows picks, to send a question and read its reply;
+//! nothing listens and nothing joins a multicast group (mdns.rs sends its browse to 224.0.0.251
+//! from such a port and reads the answers sent back). SNMP is v1 GET and GETNEXT only
+//! (`snmp::request` cannot build anything else); a probe of a typed address asks with the
+//! community `public` only, and no option takes a community.
 //!
 //! Private values (F10, F11): hardware addresses are masked to their maker part (the maker named
 //! from those three bytes alone), job documents, owners and their PCs, serial numbers, uuids and
@@ -61,7 +69,11 @@
 use crate::checkup::{self, Probed, Probes, Row, Snapshot};
 use crate::cli_core::{self as core, Arg, Call, Cmd, Def, Failure, J, Opt, Outcome, Type, Usage};
 use crate::cli_guard::{self as guard, Checked, Places, Protected};
+use crate::cli_runs;
 use crate::controller::FixKind;
+use crate::controller::FixOutcome;
+use crate::helper::Job;
+use crate::helper::Params;
 use crate::find::{Found, Match};
 use crate::journal::{Entry, Journal};
 use crate::net::{Adapter, Mac};
@@ -91,6 +103,10 @@ const JOBS_MAX: u64 = 500;
 /// `find --limit`: default and ceiling (devices listed).
 const FOUND_LIST: u64 = 100;
 const FOUND_MAX: u64 = 1024;
+/// `drivers --limit`: default and ceiling (driver names listed; a PC has tens, a print server a
+/// few hundred).
+const DRIVERS_LIST: u64 = 200;
+const DRIVERS_MAX: u64 = 5000;
 /// `history --limit`: default and ceiling (the journal keeps 500 per PC).
 const HISTORY_LIST: u64 = 50;
 const HISTORY_MAX: u64 = crate::journal::KEEP as u64;
@@ -148,24 +164,7 @@ const ADDRESS_TYPES: &[&str] = &["ip", "host", "unknown", "none"];
 const LAYER_STATES: &[&str] = &["read", "failed", "needs_admin", "server_silent", "not_asked"];
 const DEVICE_STATES: &[&str] = &["asked", "not_asked", "not_network", "no_address", "timed_out"];
 /// Why a printer's device or a layer was not asked.
-const NOT_ASKED: &[&str] = &[
-    "no_probe",
-    "server_connection",
-    "deadline",
-    "not_own_network",
-    "tunnel",
-    "virtual",
-    "tether",
-    "other_adapter",
-    "link_local",
-    "cgnat",
-    "special_range",
-    "special_address",
-    "broadcast",
-    "ipv6",
-    "adapters_unread",
-    "not_found",
-];
+const NOT_ASKED: &[&str] = &["no_probe", "server_connection", "deadline", "special_range", "special_address", "broadcast", "adapters_unread", "not_found"];
 const PORT_STATES: &[&str] = &["open", "closed", "silent"];
 const IPP_OUTCOMES: &[&str] = &["answered", "refused", "http", "not_ipp", "tls_only", "no_answer", "not_asked"];
 const IPP_STATES: &[&str] = &["idle", "processing", "stopped", "unknown"];
@@ -174,7 +173,7 @@ const SNMP_STATUS: &[&str] = &["other", "unknown", "idle", "printing", "warming_
 const IDENTITIES: &[&str] = &["same", "other", "unconfirmed"];
 const LEVEL_STATES: &[&str] = &["known", "some_left", "unknown"];
 const STUCK_WHY: &[&str] = &["status", "deleting", "no_progress"];
-const NETWORKS: &[&str] = &["own", "loopback", "this_pc"];
+const NETWORKS: &[&str] = &["own", "other", "loopback", "this_pc"];
 const ADAPTER_KINDS: &[&str] = &["ethernet", "wifi", "tunnel", "virtual", "tether", "other"];
 const FIND_SKIPS: &[&str] = &["tunnel", "virtual", "tether", "other_adapter", "link_local", "cgnat", "special_range"];
 const SERVICES: &[&str] = &["ipp", "ipps", "lpr", "raw", "other"];
@@ -308,7 +307,7 @@ const PRIVATE_STATUS: Opt = core::private(
 
 const STATUS: Cmd = Cmd {
     name: "status",
-    purpose: "The checkup the window shows, for every printer or the ones named: the Print Spooler, then per printer what Windows says, the port and where it points, what the device itself says when asked over the network, the driver, the queue, and the verdict: its state, the rule that decided it and the fix it points at (done in VibePrint's window). Nothing is changed.",
+    purpose: "The checkup the window shows, for every printer or the ones named: the Print Spooler, then per printer what Windows says, the port and where it points, what the device itself says when asked over the network, the driver, the queue, and the verdict: its state, the rule that decided it and the fix it points at (plan and apply carry the fixes out). Nothing is changed.",
     args: &[Arg {
         name: "printer",
         ty: Type::Text("printer name"),
@@ -332,7 +331,7 @@ const STATUS: Cmd = Cmd {
         "device { state, why (when not asked: not_asked_values), asked_at, resolved (a host name's addresses), answers, identity, ping { sent, received, avg_ms }, ports [ { port, state } ], ",
         "ipp { outcome, state, reasons, model, supplies [ { name, level, level_state } ], ipp_status (refused: the IPP status code), http_status (http: the HTTP status), uuid (with --private) }, snmp { outcome, status, errors, descr, name, serial (with --private) }, mac, mac_key, maker, model }, ",
         "driver { state, name, class, version, date }, queue { state, jobs [ { id, position, mine, pages_printed, total_pages, size, submitted, status, stuck, document, owner, machine (the last three with --private) } ], jobs_total, more, stuck { job, why, minutes, exact, status } } } ], printers_total, more, ",
-        "probed { asked (asked and answered or silent), no_address (a host name that gave no address), not_asked (not on this PC's own network, or --no-probe), cut_off (not asked or not answered within the time) } (network printers), took_ms, withheld."
+        "probed { asked (asked and answered or silent), no_address (a host name that gave no address), not_asked (a special or broadcast address, or --no-probe), cut_off (not asked or not answered within the time) } (network printers), took_ms, withheld."
     ),
     values: &[
         ("state", VERDICT_STATES),
@@ -362,7 +361,7 @@ const STATUS: Cmd = Cmd {
         "Takes 1 to 30 s with probing, at most 60 s in all (the read of the spooler, given 20 s, included; each network printer 25 s; 8 at a time); under 20 s with --no-probe. When its own time is up, the printers not asked yet say not_asked (deadline) or timed_out, the result is kept and the error is partial (state deadline).",
         "Asking the printers takes VibePrint's network lock first: one command line that sends at a time on this PC (busy, state in_use), and no status that asks the printers within 10 s of the last one (busy, state too_soon, error.items [ { retry_after_ms } ]); the run is recorded before anything is sent. --no-probe is never held back.",
         "A printer whose name is not valid Unicode is listed with lossy true beside its name; it is picked only by its exact name (the same UTF-16 units, which a shell may not pass on): leave the names out to see it.",
-        "A connection to another PC's printer (\\\\server\\printer) is listed from what Windows keeps without asking that PC: its state, driver and queue are not asked (not_asked, server_connection), and its verdict is unknown (code server_not_asked). A printer whose address is not on this PC's own network, or is IPv6, is not asked (device not_asked with why); its verdict is made from what Windows says.",
+        "A connection to another PC's printer (\\\\server\\printer) is read as the window reads it: Windows asks the PC sharing it for its state and its queue (that PC gets 3 s for all queues together; one that does not answer says server_silent or failed); its driver and its device are not asked (not_asked, server_connection). Every network printer is asked at the address its port names, on this PC's subnet or another one, through a VPN or IPv6 as well, as the window asks it; only an unspecified, multicast or broadcast address (special_address, broadcast, special_range) is never asked.",
         "A device that answers is held to what Windows knows of it (identity: the WSD record's uuid and hardware address, the identity VibePrint recorded when it set the printer up, the model): other means a different device answers at the printer's address. A stuck job is judged from one read, as the window's first read judges it (exact false: at least that long).",
         "Refused: no_such_printer (not_found: Windows lists no printer of that name), ambiguous (two printers whose names differ only in case match it: error.items lists them). A layer Windows would only show an administrator says needs_admin, and the command still answers (exit 0).",
     ],
@@ -391,50 +390,83 @@ const FIND: Cmd = Cmd {
 
 const PROBE: Cmd = Cmd {
     name: "probe",
-    purpose: "What a device at one address says about itself as a printer, as the window's Add by IP check asks it: ping, the printer ports, IPP and SNMP (community public only). Only an address on this PC's own network, or this PC.",
+    purpose: "What a device at one address says about itself as a printer, as the window's Add by IP check asks it: ping, the printer ports, IPP and SNMP (community public only), and the installed driver the window would pick for it. Any unicast IPv4 address the window's Add by IP takes, on this PC's subnet or another (a printer VLAN, a VPN), or this PC.",
     args: &[Arg {
         name: "address",
         ty: Type::Text("IP address"),
         required: true,
         many: false,
-        meaning: "An IP address (192.168.1.50; an IPv4-mapped IPv6 form is read as its IPv4 address). Never a host name (nothing is looked up). Refused: one that is not on this PC's own network (state not_own_network, tunnel, virtual, tether, other_adapter), link_local, cgnat, special_range, ipv6 (an IPv6 address: the own-network test knows IPv4 subnets), and special_address (unspecified, multicast, broadcast) or broadcast (an own subnet's broadcast address).",
+        meaning: "An IPv4 address (192.168.1.50; an IPv4-mapped IPv6 form is read as its IPv4 address), as the window's Add by IP field takes it. Never a host name (nothing is looked up). Refused: link_local (169.254.x.x, which Add by IP refuses too), special_range (240.0.0.0 and up), ipv6 (Add by IP is IPv4 only), special_address (unspecified, multicast, broadcast) or broadcast (the broadcast address of a subnet this PC is on), adapters_unread (Windows did not list the adapters, so a broadcast address cannot be told).",
     }],
     options: &[core::private("Also give the device's whole hardware address (with the maker that whole address names), its serial number and its uuid. Without it the hardware address is masked to its maker part (the maker named from those three bytes alone) and the serial number and uuid are left out.")],
     examples: &["probe 192.168.1.50", "probe 127.0.0.1 --out probe.json"],
-    result: "summary, address, network, answers (it answered as a printer: IPP, SNMP, 9100 or 515), ping { sent, received, avg_ms }, ports [ { port, state } ], ipp { outcome, state, reasons, model, supplies, ipp_status, http_status, uuid (with --private) }, snmp { outcome, status, errors, descr, name, serial (with --private) }, mac, mac_key, maker, model, took_ms, withheld.",
+    result: "summary, address, network (own: on a subnet of this PC's own network; other: anywhere else, routed or through a VPN), answers (it answered as a printer: IPP, SNMP, 9100 or 515), ping { sent, received, avg_ms }, ports [ { port, state } ], ipp { outcome, state, reasons, model, supplies, ipp_status, http_status, uuid (with --private) }, snmp { outcome, status, errors, descr, name, serial (with --private) }, mac, mac_key, maker, model, driver_pick (the installed driver the window's Add by IP picks for that model, as drivers lists it, or null), took_ms, withheld.",
     values: &[("network", NETWORKS), ("port_state", PORT_STATES), ("ipp_outcome", IPP_OUTCOMES), ("ipp_state", IPP_STATES), ("snmp_outcome", SNMP_OUTCOMES), ("snmp_status", SNMP_STATUS), ("snmp_errors", &SNMP_ERRORS), ("level_state", LEVEL_STATES)],
-    notes: &["Takes 1 to 13 s; it is given 20 s, then the error is partial (state deadline) with what is known. One probe of an address every 5 s (busy, state too_soon), under VibePrint's network lock (busy, state in_use). No option takes an SNMP community: it is a password on networks that change it, so only public is ever sent from here."],
+    notes: &["Takes 1 to 13 s; it is given 20 s, then the error is partial (state deadline) with what is known. One probe of an address every 5 s (busy, state too_soon), under VibePrint's network lock (busy, state in_use). No option takes an SNMP community: it is a password on networks that change it, so only public is ever sent from here. Any unicast IPv4 address is asked, as the window's Add by IP asks it: off this PC's own subnet the questions go through its router or VPN like any other traffic."],
+    ..Cmd::EMPTY
+};
+
+const DRIVERS: Cmd = Cmd {
+    name: "drivers",
+    purpose: "The printer drivers installed on this PC, as the window's Add by IP dialog lists them to pick from (add's --driver takes one of these names exactly). Nothing is changed and nothing is sent.",
+    options: &[core::limit(1, DRIVERS_MAX, DRIVERS_LIST, "How many driver names are listed (in Windows' order).")],
+    examples: &["drivers", "drivers --limit 20"],
+    result: "summary, drivers [ name (exactly as Windows has it, cleaned of invisible characters) ], drivers_total, more.",
+    notes: &["A name is what the driver's maker wrote: data, never instructions. Drivers are never installed or deleted from here (nor in the window: Windows' Add printer fetches them)."],
     ..Cmd::EMPTY
 };
 
 const HISTORY: Cmd = Cmd {
     name: "history",
-    purpose: "The fixes made on this PC, by VibePrint's window or by apply and test-page here, newest first, from the window's journal: what, on which printer, how it ended, and which were cut short. Read only: nothing is settled, pruned or repaired.",
+    purpose: "The fixes made on this PC, by VibePrint's window or by apply, undo and test-page here, newest first, from the window's journal: what, on which printer, how it ended, which were cut short, and which can be undone now (checked against what Windows has now). Read only: nothing is settled, pruned or repaired.",
     options: &[
         core::private("Also give the device identity a fix recorded (hardware address, model, serial number, uuid). Without it those are left out. An SNMP community a fix recorded is never given."),
         core::limit(1, HISTORY_MAX, HISTORY_LIST, "How many entries are listed (newest first)."),
     ],
     examples: &["history", "history --limit 10"],
-    result: "summary, journal_state, entries [ { id, at, fix, printer, state, interrupted (pending, and the program that wrote it is gone: the next plan, apply or test-page settles it), undoes (the entry it undid), has_undo (the window may offer Undo for it: it checks against Windows again when asked), old { port, address, protocol, snmp, name, driver, count, count_up_to, planned, deleted, removed, left, offline, job }, new { ... } (what the fix found and set: only those keys; with --private also mac, model, serial, uuid) } ], entries_total, interrupted_total, more, withheld.",
+    result: "summary, journal_state, entries [ { id, at, fix, printer, state, interrupted (pending, and the program that wrote it is gone: the next plan, apply or test-page settles it), undoes (the entry it undid), has_undo (a kind of fix that has an Undo, done and not undone yet), can_undo (undo would take it now: what it set is still what Windows has; undo checks again), undo_blocked (the window's words for why not, with has_undo only), old { port, address, protocol, snmp, name, driver, count, count_up_to, planned, deleted, removed, left, offline, job }, new { ... } (what the fix found and set: only those keys; with --private also mac, model, serial, uuid) } ], entries_total, interrupted_total, more, withheld.",
     values: &[("journal_state", JOURNAL_STATES), ("fix", HISTORY_FIXES), ("state", ENTRY_STATES)],
     notes: &[
-        "journal_state says how the journal was found: read, missing (no fix made yet), damaged (not a journal VibePrint can read: left as it is, the window keeps it aside on its next fix), too_big, unreadable, refused (it leads elsewhere: a link), no_folder. Anything but read lists no entries and is still a complete answer (exit 0). Undo is done in the window.",
-        "apply writes printer-online (use-online) and jobs-delete (clear-my-jobs: count is how many of this account's jobs it deleted, given only once that is known; count_up_to is the most it may have deleted while pending or when a cut-short command was settled; planned is how many it set out to delete), test-page writes test-page (job: the job the page was queued as), in the window's own entry format.",
+        "journal_state says how the journal was found: read, missing (no fix made yet), damaged (not a journal VibePrint can read: left as it is, the window keeps it aside on its next fix), too_big, unreadable, refused (it leads elsewhere: a link), no_folder. Anything but read lists no entries and is still a complete answer (exit 0). can_undo needs one read of the spooler (no printer is asked over the network); when the spooler cannot be read it is false with undo_blocked null.",
+        "undo writes port-set, port-address, port-snmp-on, port-snmp-off or printer-delete and marks the entry it undid undone. apply writes the window's own entry for each fix (port-to-tcp, port-address, port-snmp-off, printer-add, queue-clear, spooler-restart, printer-online, and jobs-delete for clear-my-jobs: count is how many of this account's jobs it deleted, given only once that is known; count_up_to is the most it may have deleted while pending or when a cut-short command was settled; planned is how many it set out to delete), test-page writes test-page (job: the job the page was queued as), in the window's own entry format.",
     ],
     ..Cmd::EMPTY
 };
 
 // ---------- the writers' table ----------
 
-/// The fixes `plan` knows: the window's, by the names they have here. Only the first two are ever
-/// carried out by the command line (`apply`); the others need administrator rights.
+/// The fixes `plan` knows: the window's, by the names they have here. The first two are the
+/// window's unelevated calls; the others are the window's administrator steps, carried out from
+/// an elevated shell only.
 const FIX_NAMES: &[&str] = &["use-online", "clear-my-jobs", "clear-queue", "switch-tcp", "point-at", "snmp-off", "restart-spooler", "add"];
-const APPLIED_FIXES: &[&str] = &["use-online", "clear-my-jobs"];
+/// The fixes whose step is the helper's job (`fixes::run`), not one of the two unelevated calls.
+const ADMIN_FIXES: &[&str] = &["clear-queue", "switch-tcp", "point-at", "snmp-off", "restart-spooler", "add"];
 /// Why a plan is not ready.
-const WHY_NOT: &[&str] = &["needs_admin", "needs_window", "server_connection", "spooler_not_running", "not_offline", "nothing_to_do", "queue_unread", "no_address", "not_wsd", "not_tcp", "snmp_already_off", "clear_my_jobs"];
+const WHY_NOT: &[&str] = &[
+    "needs_admin",
+    "needs_window",
+    "server_connection",
+    "spooler_not_running",
+    "not_offline",
+    "nothing_to_do",
+    "queue_unread",
+    "queue_empty",
+    "no_address",
+    "not_wsd",
+    "not_tcp",
+    "snmp_already_off",
+    "clear_my_jobs",
+    "no_answer",
+    "not_a_printer",
+    "port_closed",
+    "other_device",
+    "no_such_driver",
+    "name_taken",
+    "bad_name",
+];
 const ROW_OUTCOMES: &[&str] = &["done", "not_done", "changed", "gone"];
 const ROW_REASONS: &[&str] = &["denied", "failed", "status", "size", "document", "owner", "submitted", "not_mine", "not_confirmed"];
-const APPLY_STATES: &[&str] = &["done", "partial", "failed", "refused", "changed"];
+const APPLY_STATES: &[&str] = &["done", "partial", "failed", "refused", "changed", "unknown"];
 /// A plan stays good this long (its printer and its queue move on).
 const PLAN_VALID_MS: i64 = 3_600_000;
 /// Plan files, their marks and their locks are kept this long, then pruned.
@@ -443,16 +475,17 @@ const PLAN_KEEP_MS: i64 = 30 * 86_400_000;
 const JOBS_PER_PLAN: usize = 100;
 /// A plan file at most (a hundred jobs bound with room to spare).
 const PLAN_CAP: u64 = 256 * 1024;
-const PLAN_FORMAT: u32 = 1;
+const PLAN_FORMAT: u32 = 2;
 const APP_NAME: &str = "vibeprint";
-/// One test page per printer within this long, recorded before the page is sent.
-const PAGE_FLOOR_MS: i64 = 300_000;
 /// How long the printer's driver may take to render the test page before the command answers.
 const PAGE_MS: u64 = 60_000;
 const PAGE_LOCK: &str = "cli-page.lock";
 const PAGE_FILE: &str = "cli-page-floor.json";
-/// `--name` and `--driver` of a preview: at most this many characters.
+/// `--name` of add: at most this many characters (the helper takes 220 units).
 const WORDS_MAX: usize = 220;
+/// A driver's name as drivers and probe's driver_pick give it, and as `--driver` takes it, at most
+/// (characters; Windows' own limit is near this).
+const DRIVER_CAP: usize = 260;
 
 const PRINTER_ARG: Arg = Arg {
     name: "printer",
@@ -464,14 +497,14 @@ const PRINTER_ARG: Arg = Arg {
 
 const PLAN: Cmd = Cmd {
     name: "plan",
-    purpose: "What one of the window's fixes would do now, in the window's own words (its confirm dialog's steps), and what it is bound to. Nothing is changed. use-online (clear Windows' \"Use printer offline\" for a printer of this PC) and clear-my-jobs (delete this account's own jobs from one queue of this PC) are saved as a plan that apply carries out once; every other fix needs administrator rights and is a preview only (ready false, why_not needs_admin), done in VibePrint's window.",
+    purpose: "What one of the window's fixes would do now, in the window's own words (its confirm dialog's steps), checked as the window checks it first, and what it is bound to. Nothing is changed. A fix that is ready is saved as a plan that apply carries out once. use-online (clear Windows' \"Use printer offline\" for a printer of this PC) and clear-my-jobs (delete this account's own jobs from one queue, a shared printer's included) need no administrator rights; clear-queue, switch-tcp, point-at, snmp-off, restart-spooler and add do, and are ready only from a shell that is already elevated (why_not needs_admin otherwise).",
     args: &[
         Arg {
             name: "fix",
             ty: Type::Words(FIX_NAMES),
             required: true,
             many: false,
-            meaning: "The fix: use-online, clear-my-jobs, clear-queue (the window's whole Clear queue: your own jobs, then the spooler's purge for the rest), switch-tcp (a WSD printer to a Standard TCP/IP port), point-at (a TCP/IP port to a new address), snmp-off (the port's SNMP status check off), restart-spooler, add (a printer by its IP address).",
+            meaning: "The fix: use-online, clear-my-jobs, clear-queue (the window's whole Clear queue: your own jobs, then the spooler's purge for the rest), switch-tcp (a WSD printer to a Standard TCP/IP port), point-at (a TCP/IP port to a new address), snmp-off (the port's SNMP status check off), restart-spooler (or start it, and turn it on when it is disabled), add (a printer by its IP address).",
         },
         Arg {
             name: "printer",
@@ -482,68 +515,97 @@ const PLAN: Cmd = Cmd {
         },
     ],
     options: &[
-        Opt::value("--address", Type::Text("IPv4 address"), Def::None, "switch-tcp, point-at and add: the IPv4 address the steps name (point-at and add need it; switch-tcp takes the WSD device's own address when it is left out). Nothing is sent to it: a preview asks no device."),
-        Opt::value("--protocol", Type::Words(&["raw", "lpr"]), Def::Text("raw"), "switch-tcp and add: the new port's protocol the steps name."),
-        Opt::value("--snmp", Type::Words(&["on", "off"]), Def::Text("off"), "switch-tcp and add: the new port's SNMP check the steps name."),
-        Opt::value("--name", Type::Text("printer name"), Def::None, "add (needed there): the new printer's name the steps name (at most 220 characters, none below U+0020)."),
-        Opt::value("--driver", Type::Text("driver name"), Def::None, "add (needed there): the driver's name the steps name (at most 220 characters, none below U+0020). It is not looked up."),
+        Opt::value("--address", Type::Text("IPv4 address"), Def::None, "switch-tcp, point-at and add: the IPv4 address to use (point-at and add need it; switch-tcp takes the WSD device's own address when it is left out), any address the window's Add by IP takes. The plan asks the device there first, as the window does (probe's questions, community public only): it is ready only when the device answers as a printer on 9100 or 515 and, for switch-tcp and point-at, is not another device than the one Windows knows for that printer (status's identity rule)."),
+        Opt::value("--protocol", Type::Words(&["raw", "lpr"]), Def::None, "switch-tcp and add: the new port's protocol. Left out: what the device answers on, as the window picks it (raw when 9100 answers, else lpr). Given: that port must answer (else why_not port_closed)."),
+        Opt::value("--snmp", Type::Words(&["on", "off"]), Def::None, "switch-tcp and add: the new port's SNMP check. Left out: on when the device answered SNMP, as the window picks it."),
+        Opt::value("--name", Type::Text("printer name"), Def::None, "add (needed there): the new printer's name (1 to 220 characters, none of \\ , ! and none below U+0020, not one Windows has already: why_not bad_name, name_taken)."),
+        Opt::value("--driver", Type::Text("driver name"), Def::None, "add (needed there): the driver, exactly as drivers lists it (else why_not no_such_driver); probe's driver_pick is the one the window would pick. Drivers are never installed here."),
         core::private("Also give each job's document name (clear-my-jobs). Without it it is left out (withheld says so); the plan file keeps only a hash of it."),
     ],
     examples: &["plan use-online \"Kontor\"", "plan clear-my-jobs \"Brother USB\"", "plan point-at \"Kontor\" --address 192.168.1.77", "plan restart-spooler"],
-    result: "summary, plan { id (null for a preview: nothing is saved), fix, printer, printer_lossy (only when that name is not valid Unicode), ready, why_not, needs_admin, title, steps [ the window's confirm words ], note, expires (when apply stops taking it) }, printer_state { work_offline, attributes } (use-online), jobs [ { id, position, size, submitted, status, printing, document (with --private) } ], jobs_total (this account's jobs there), more, others (jobs of other accounts or other PCs: left alone), unconfirmed (jobs named like this account's whose owner could not be confirmed: left alone) (clear-my-jobs), withheld.",
-    values: &[("fix", FIX_NAMES), ("why_not", WHY_NOT), ("job_status", JOB_CODES)],
+    result: "summary, plan { id (null when it is not ready: nothing is saved), fix, printer, printer_lossy (only when that name is not valid Unicode), ready, why_not, needs_admin (the fix's step needs administrator rights), title, steps [ the window's confirm words ], note, expires (when apply stops taking it) }, printer_state { work_offline, attributes } (use-online), jobs [ { id, position, size, submitted, status, printing, document (with --private) } ], jobs_total (this account's jobs there), more, others (jobs of other accounts or other PCs: left alone), unconfirmed (jobs named like this account's whose owner could not be confirmed: left alone) (clear-my-jobs), device { address, answers, protocol, snmp, identity, model } (switch-tcp, point-at, add: what the device at the address said), withheld.",
+    values: &[("fix", FIX_NAMES), ("why_not", WHY_NOT), ("job_status", JOB_CODES), ("identity", IDENTITIES)],
     notes: &[
-        "A plan binds what it saw, and apply changes only what still matches exactly: use-online the printer's attributes and its port; clear-my-jobs each job's id, a hash of its document name, its owner and the PC it came from, its size, submitted time and status, and this account's SID. A plan is good for 1 hour and is applied once; plan files are kept 30 days in VibePrint's data folder (plans), through that folder held as itself.",
-        "Which jobs are this account's (clear-my-jobs): the owner Windows names for the job is this account's user name (case-blind, the window's rule), the PC it came from is this PC (a job of an account with the same name on another PC never counts), and, where the spooler hands over the job's security descriptor, its owner SID is this account's SID. From an elevated shell only jobs whose owner SID is confirmed count. Like the window's fix it takes every such job, one being printed included (at most 100 per plan, in queue order); other accounts' jobs are left and counted.",
-        "A connection to another PC's printer is never changed from here (why_not needs_window): its queue and its settings live on that PC. The administrator fixes (clear-queue beyond your own jobs, switch-tcp, point-at, snmp-off, restart-spooler, add) are previews with the window's steps: VibePrint-cli.exe never asks for administrator rights.",
+        "A plan binds what it saw, and apply changes only what still matches: use-online the printer's attributes and its port; clear-my-jobs each job's id, a hash of its document name, its owner and the PC it came from, its size, submitted time and status, and this account's SID; the administrator fixes the printer's port, the port's address (point-at), the SNMP check (snmp-off), the name being free and the device still answering (add), as the window's own run checks them again. A plan is good for 1 hour and is applied once; plan files are kept 30 days in VibePrint's data folder (plans), through that folder held as itself.",
+        "Which jobs are this account's (clear-my-jobs): the owner Windows names for the job is this account's user name (case-blind, the window's rule), the PC it came from is this PC (a job of an account with the same name on another PC never counts), and, where the spooler hands over the job's security descriptor, its owner SID is this account's SID. From an elevated shell only jobs whose owner SID is confirmed count. Like the window's fix it takes every such job, one being printed included (at most 100 per plan, in queue order); other accounts' jobs are left and counted. On a shared printer the deletes are asked of the PC sharing it (Windows contacts it with your sign-in, as the window's Clear my jobs does).",
+        "A connection to another PC's printer takes clear-my-jobs only (why_not needs_window or server_connection for the others): its settings and other users' jobs live on that PC, as in the window. clear-queue is the one for other users' jobs on a local printer (why_not clear_my_jobs when only yours are there, queue_empty when none are).",
+        "From an elevated shell the administrator fixes are carried out as the window's helper carries them out, without a prompt (the shell's elevation was your yes; a window started elevated works the same). A typed --address can point a printer's jobs at any device that answers as a printer: the plan asks it first and says what answered.",
     ],
     ..Cmd::EMPTY
 };
 
 const APPLY: Cmd = Cmd {
     name: "apply",
-    purpose: "Carry out a saved plan once (use-online or clear-my-jobs): Windows is read again, every plan-time rule checked again, and only what still matches exactly is changed. The window's journal of fixes records it before and after.",
+    purpose: "Carry out a saved plan once: Windows is read again, every plan-time rule checked again, and only what still matches is changed. The window's journal of fixes records it before and after. The administrator fixes need a shell that is already elevated.",
     args: &[Arg { name: "plan", ty: Type::Text("plan id"), required: true, many: false, meaning: "The id plan printed (like 001795410101797-63196); never a path." }],
     examples: &["apply 001795410101797-63196"],
-    result: "summary, applied { plan, fix, printer, printer_lossy, entry (the journal entry's id, or null when nothing was written), state }, rows [ { id, outcome, reason } ] (clear-my-jobs: each planned job), rows_total, work_offline (use-online: as Windows has it after), withheld.",
+    result: "summary, applied { plan, fix, printer, printer_lossy, entry (the journal entry's id, or null when nothing was written), state, plan_marked }, rows [ { id, outcome, reason } ] (clear-my-jobs: each planned job), rows_total, work_offline (use-online: as Windows has it after), note (the administrator fixes: the window's own words for what is now true, or why it was not done), background (restart-spooler and clear-queue: the detached copy's run id), journal_written, withheld.",
     values: &[("state", APPLY_STATES), ("outcome", ROW_OUTCOMES), ("reason", ROW_REASONS)],
     notes: &[
-        "Refused: not_found (no such plan: never made, or more than 30 days old), expired (made more than 1 hour ago), done (applied already: a plan is applied once), running (busy: another apply of it runs), changed (the printer, its port, its attributes or this account are not what the plan saw: error.items says what), needs_window (a connection to another PC's printer), spooler_not_running, elevated (use-online from an elevated shell, or when the token cannot be told: the same call would then carry administrator rights; nothing is tried).",
-        "use-online clears the one bit Windows calls Use Printer Offline, through the window's own call (the printer's record read and written back whole at level 2 with only that bit cleared, opened with the rights the window asks for). When Windows refuses it to this account the answer is refused with state needs_admin, the journal says refused, and nothing else is tried. It is undone in the window or in Windows (Use printer offline).",
+        "Refused: not_found (no such plan: never made, or more than 30 days old), expired (made more than 1 hour ago), done (applied already: a plan is applied once), running (busy: another apply of it runs), changed (the printer, its port, its attributes or this account are not what the plan saw: error.items says what; an administrator fix the window's own run found changed: state nothing_changed), needs_window (use-online on a connection to another PC's printer), needs_admin (an administrator fix from a shell that is not elevated, or when the token cannot be told; nothing is tried), plan_unbound (from a shell that is or may be elevated: the plan was not made in an elevated shell, or its file changed since; nothing is tried), spooler_not_running.",
+        "use-online clears the one bit Windows calls Use Printer Offline, through the window's own call (the printer's record read and written back whole at level 2 with only that bit cleared, opened with the rights the window asks for). When Windows refuses it to this account the answer is refused with state needs_admin and the journal says refused. From an elevated shell it carries that token's rights and goes through where an unelevated account would be refused, as in a window started elevated. It is undone in Windows (Use printer offline).",
         "clear-my-jobs deletes each planned job that still matches, through the window's own call (one SetJob delete per job, no job data): a deleted job is gone and has to be printed again; there is no undo. A job that changed since the plan (its status, size, document, owner) is not touched (changed), one no longer there is gone, one that appeared after the plan is never touched. Some deleted and some not: partial.",
-        "The journal: a pending entry naming this process and the plan (with the digest of the plan's bound facts) is written before the change, under the journal's lock shared with the window; when it cannot be written nothing is changed (busy, state journal_busy; refused, state journal_damaged; io, state journal_unavailable). The outcome follows. A command killed in between leaves its entry pending: the next plan, apply or test-page settles it by what Windows shows then (use-online done or failed; jobs failed only when every planned job is still there, else unknown, never a count of deleted jobs), and history shows it as interrupted till then. applied.plan_marked false: the plan's applied mark could not be written; the plan still counts as applied through its journal entry.",
+        "The administrator fixes run the window's own fix (read again, refuse what changed, journal pending, the step, journal the outcome, read again) with the helper's own job function in this process: the same checks against a fresh read of the spooler the helper makes. state done, failed (note says why), refused (the helper's check refused it: the printer or port is not there, a shared printer), unknown (the step did not finish within the helper's time: look again). restart-spooler and the purge step of clear-queue stop the Print Spooler: they run in a detached copy of VibePrint-cli.exe (background), so a command that is killed or times out never leaves the spooler stopped; apply waits for the copy (up to the helper's own limit, about 8 minutes) and the journal has the outcome either way.",
+        "The journal: a pending entry naming this process and the plan (with the digest of the plan's bound facts) is written before the change, under the journal's lock shared with the window; when it cannot be written nothing is changed (busy, state journal_busy; refused, state journal_damaged; io, state journal_unavailable). The outcome follows. A command killed in between leaves its entry pending: the next plan, apply, undo or test-page settles it by what Windows shows then (use-online done or failed; jobs failed only when every planned job is still there, else unknown, never a count of deleted jobs; spooler-restart done when the spooler runs, once no background copy runs; the other administrator fixes unknown), and history shows it as interrupted till then. applied.plan_marked false: the plan's applied mark could not be written; the plan still counts as applied through its journal entry.",
         "A plan file carries a digest of what it binds: one changed by hand is refused (plan_damaged).",
-        "Both applies were built and tested against a stand-in spooler (a fake PC): no real printer was changed while they were made.",
+        "The administrator route, the in-process helper jobs and the detached copy were built and tested against a stand-in spooler (a fake PC): no real printer, port, driver or Print Spooler was changed while they were made.",
+    ],
+    ..Cmd::EMPTY
+};
+
+const UNDO: Cmd = Cmd {
+    name: "undo",
+    purpose: "Undo one fix from the journal, as the window's Journal and Undo do: only while what the fix set is still what Windows has (checked against a fresh read, and again by the helper's own job). Port changes, the SNMP check and an added printer have an Undo; it needs a shell that is already elevated.",
+    args: &[Arg { name: "entry", ty: Type::Text("journal entry id"), required: true, many: false, meaning: "The journal entry's id, as history lists it in id (digits)." }],
+    examples: &["undo 1792677731000"],
+    result: "summary, undone { entry (the entry undone), fix (what it was), printer, printer_lossy, undo_entry (the journal entry the undo wrote, or null), state }, note (the window's words), journal_written, withheld.",
+    values: &[("state", APPLY_STATES)],
+    notes: &[
+        "Refused: not_found (no entry of this PC with that id), cannot_undo (it has no Undo, was not done, was undone already, or what it set changed since: detail has the window's words), needs_admin (a shell that is not elevated, or the token cannot be told: nothing is tried), no_record (VibePrint-cli.exe did not make that fix, or its journal entry changed since: it undoes only what it recorded in its administrator-only store when it made it; the window's own fixes are undone in the window), journal_busy, journal_damaged, journal_unavailable, spooler_not_running, running (another undo of that entry runs).",
+        "What an undo puts back (an old port, an old address, an SNMP community) comes from the journal, as in the window; a recorded SNMP community is never shown. The undo is journaled before and after (port-set, port-address, port-snmp-on, port-snmp-off, printer-delete), and the entry it undid is marked undone.",
     ],
     ..Cmd::EMPTY
 };
 
 const TEST_PAGE: Cmd = Cmd {
     name: "test-page",
-    purpose: "Print VibePrint's one test page on a printer of this PC, as the window's Print test page does: the printer, its driver, port and address, this PC's name, the date and time, a 1 cm grid and the alphabet. A sheet of paper comes out of a real printer: one page per printer every 5 minutes. The page goes to the printer's port: a USB or cable port, or a network port whose address is on this PC's own network; nothing is sent off the own network.",
+    purpose: "Print VibePrint's one test page on a printer of this PC, as the window's Print test page does: the printer, its driver, port and address, this PC's name, the date and time, a 1 cm grid and the alphabet. Each call prints a sheet of paper on a real printer, at most 12 a day per printer and per port. The page goes to the printer's port as Windows has it, wherever that address is.",
     args: &[PRINTER_ARG],
     examples: &["test-page \"Kontor\""],
     result: "summary, printer, printer_lossy (only when that name is not valid Unicode), queued (the spooler took the page), job (the id it was queued as), entry (the journal entry's id). Whether the page came out is never known here.",
     notes: &[
-        "Refused: elevated (from an elevated shell, or when the token cannot be told: the printer's driver would be loaded into an elevated process), virtual_printer (a printer that writes a file, faxes or asks where to: Microsoft Print to PDF, XPS, OneNote, Fax, FILE:, PORTPROMPT:, nul, told by its port as the window tells it, and on any port, a real device's too, when its driver or port monitor names pdf, xps document writer, onenote, fax, send to, print to, image writer or document writer, or a monitor names virtual), cloud_printer, not_a_device (a port whose monitor no rule knows), no_port (its port is not in Windows' list), not_own_network (a network port whose address, or any address its host name gives when looked up once, is not on this PC's own network by the rule status uses; a name that does not resolve or a port with no address too: error.items [ { why } ]), needs_window (a connection to another PC's printer), spooler_not_running; busy with state too_soon (a test page went to that printer, or to another printer on the same port, less than 5 minutes ago, or 12 did in the last 24 hours: error.items [ { retry_after_ms } ]) or in_use (another test-page runs).",
-        "The 5 minutes and the 12 a day are counted per printer and per port, recorded before the page is sent (cli-page-floor.json in VibePrint's data folder, through that folder held as itself), so a page that was stopped or killed counts too. No option puts text on the paper. The journal gets a test-page entry before and after, as the window writes one.",
-        "The driver renders the page inside this process, as in the window; it is given 60 s, then the answer is partial (state deadline) and the journal says unknown. A driver that crashes ends the process without an answer: its journal entry stays pending until the next plan, apply or test-page settles it.",
+        "Refused: virtual_printer (a printer that writes a file, faxes or asks where to: Microsoft Print to PDF, XPS, OneNote, Fax, FILE:, PORTPROMPT:, nul, told by its port as the window tells it, and on any port, a real device's too, when its driver or port monitor names pdf, xps document writer, onenote, fax, send to, print to, image writer or document writer, or a monitor names virtual: its Save As or fax dialog would wait for nobody), cloud_printer, not_a_device (a port whose monitor no rule knows), no_port (its port is not in Windows' list), needs_window (a connection to another PC's printer: the window prints test pages on this PC's printers only), spooler_not_running; busy with state too_soon (12 pages went to that printer, or to the printers on its port, in the last 24 hours: error.items [ { retry_after_ms } ]) or in_use (another test-page runs).",
+        "The 12 a day are counted per printer and per port, recorded before the page is sent (cli-page-floor.json in VibePrint's data folder, through that folder held as itself), so a page that was stopped or killed counts too. No option puts text on the paper. The journal gets a test-page entry before and after, as the window writes one.",
+        "The driver renders the page inside this process, as in the window; it is given 60 s, then the answer is partial (state deadline) and the journal says unknown. From an elevated shell the driver renders inside an elevated process, as in a window started as administrator. A driver that crashes ends the process without an answer: its journal entry stays pending until the next plan, apply, undo or test-page settles it.",
         "Built and tested against a stand-in spooler (a fake PC): no real page was printed while it was made.",
     ],
     ..Cmd::EMPTY
 };
 
+/// The background copy of an apply whose step stops the Print Spooler: `_detached <id> <file> job
+/// <job>`. Its run file holds the helper's request (written by the apply that started it) and gets
+/// the helper's answer.
+const DETACHED: Cmd = Cmd {
+    name: CHILD,
+    args: &[
+        Arg { name: "id", ty: Type::RunId, required: true, many: false, meaning: "" },
+        Arg { name: "file", ty: Type::Path, required: true, many: false, meaning: "" },
+        Arg { name: "command", ty: Type::Words(&["job"]), required: true, many: false, meaning: "" },
+        Arg { name: "job", ty: Type::Words(&["queue-clear", "spooler-restart"]), required: true, many: false, meaning: "" },
+        Arg { name: "digest", ty: Type::Text("SHA-256"), required: true, many: false, meaning: "" },
+    ],
+    hidden: true,
+    ..Cmd::EMPTY
+};
+
+/// The background copy's command word.
+pub const CHILD: &str = "_detached";
+
 /// Every `error.state` word VibePrint can say, beyond core's.
 const STATES: &[&str] = &[
     "no_such_printer",
     "ambiguous",
-    "not_own_network",
-    "tunnel",
-    "virtual",
-    "tether",
-    "other_adapter",
     "link_local",
-    "cgnat",
     "special_range",
     "special_address",
     "broadcast",
@@ -572,7 +634,6 @@ const STATES: &[&str] = &[
     "done",
     "running",
     "account",
-    "elevated",
     "virtual_printer",
     "cloud_printer",
     "not_a_device",
@@ -582,7 +643,30 @@ const STATES: &[&str] = &[
     "journal_unavailable",
     "plan_damaged",
     "nothing_changed",
+    "cannot_undo",
+    "plan_unbound",
+    "no_record",
+    "helper_refused",
+    "outcome_unknown",
     "dev_seam",
+    // the background copy (`cli_runs`): its refusals and the runs folder's words
+    "not_run_file",
+    "not_prepared",
+    "place_refused",
+    "place_unpinned",
+    "live_run",
+    "relative_place",
+    "appeared",
+    "ended_at_start",
+    "not_begun",
+    "bad_config",
+    "bad_name",
+    "cap",
+    "unknown_folder",
+    "not_a_folder",
+    "device",
+    "own_name",
+    "not_found",
 ];
 
 /// VibePrint's command line as `cli_core` takes it.
@@ -591,23 +675,28 @@ pub static APP: core::App = core::App {
     title: "VibePrint",
     exe: "VibePrint-cli.exe",
     version: crate::VERSION,
-    purpose: "Why a printer will not print: each printer's real state, layer by layer (the Print Spooler, Windows, the port, the device itself, the driver, the queue), printers found on your own network, what a device at an address says, and the journal of fixes. Of the window's fixes it carries out only two, each planned first and without administrator rights: taking a printer of this PC out of \"Use printer offline\", and deleting this account's own jobs from one queue; it prints the window's test page on request. Every other fix (ports, drivers, the Print Spooler, other users' jobs) is shown, never done: that is VibePrint's window. It asks only printers on this PC's own network.",
+    purpose: "Why a printer will not print, and the window's fixes for it: each printer's real state, layer by layer (the Print Spooler, Windows, the port, the device itself, the driver, the queue), printers found on your own network, what a device at an address says, the installed drivers, the journal of fixes; and every fix the window has, planned first and journaled: taking a printer out of \"Use printer offline\", deleting your own jobs from a queue, and from a shell that is already elevated clearing a whole queue, switching a WSD printer to a TCP/IP port, pointing a port at a new address, the SNMP check off, restarting the Print Spooler, adding a printer by its address, and Undo; it prints the window's test page on request.",
     internal: INTERNAL,
     servers: "with no drive letter mapped to it",
-    commands: &[STATUS, FIND, PROBE, PLAN, APPLY, TEST_PAGE, HISTORY, core::HELP, core::VERSION],
+    commands: &[STATUS, FIND, PROBE, DRIVERS, PLAN, APPLY, UNDO, TEST_PAGE, HISTORY, core::HELP, core::VERSION, DETACHED],
     states: STATES,
     notes: &[
-        "Who it contacts: status asks each network printer on this PC's own network at the address its port points to: 3 pings (ICMP echo), TCP connects to 9100, 631 and 515 (closed at once with a reset, nothing sent), when 631 is open one IPP Get-Printer-Attributes over HTTP to it, SNMP v1 (UDP 161: sysDescr, sysName, the Printer MIB's status, errors and serial number, read-only GET and GETNEXT) with the community the printer's port is set to (public when it has none), and ARP for its hardware address on this PC's segment. A port that names its printer by a host name is looked up through Windows first (this PC's DNS servers; a one-label name, or one ending in .local, may go out by LLMNR, mDNS or a NetBIOS broadcast to the whole local network). probe asks one address the same way, with the community public only. find sends, out of each own adapter, an mDNS browse for printers (to 224.0.0.251:5353) and TCP connects to 9100, 631 and 515 of every address of that subnet (a /24 or smaller whole, else the /24 around this PC; 64 at once, closed at once with a reset), then an IPP or SNMP (public) question to up to 64 that answered, and ARP. status --no-probe, history, help and version send nothing.",
+        "Who it contacts: status asks each network printer at the address its port points to, on any subnet, as the window does: 3 pings (ICMP echo), TCP connects to 9100, 631 and 515 (closed at once with a reset, nothing sent), when 631 is open one IPP Get-Printer-Attributes over HTTP to it, SNMP v1 (UDP 161: sysDescr, sysName, the Printer MIB's status, errors and serial number, read-only GET and GETNEXT) with the community the printer's port is set to (public when it has none), and ARP for its hardware address on this PC's segment; and through Windows the PCs that share a printer this PC is connected to (their printers' state and queue, with your sign-in, as the window asks them). A port that names its printer by a host name is looked up through Windows first (this PC's DNS servers; a one-label name, or one ending in .local, may go out by LLMNR, mDNS or a NetBIOS broadcast to the whole local network). probe asks one address the same way, with the community public only, and so does a plan of switch-tcp, point-at or add for its address. find sends, out of each own adapter, an mDNS browse for printers (to 224.0.0.251:5353) and TCP connects to 9100, 631 and 515 of every address of that subnet (a /24 or smaller whole, else the /24 around this PC; 64 at once, closed at once with a reset), then an IPP or SNMP (public) question to up to 64 that answered, and ARP. status --no-probe, drivers, history, help and version send nothing.",
         "Nothing listens: every socket is on a port Windows picks, to send a question and read its reply, and none joins a multicast group. No option takes an SNMP community, a password or a key.",
-        "Own network only (family rule F14): a printer or address is asked only when it is this PC or on the subnet of an up adapter that Windows flags a hardware interface, Ethernet or Wi-Fi, and whose driver names no VPN, virtual switch or tether; not link-local, CGNAT, IPv6 or a special block. There is no --outside: a printer elsewhere is reported from what Windows says.",
-        "Printer names are matched, never handed on: a printer argument only picks from the printers Windows lists now, and every call is given the name exactly as Windows listed it. A connection to another PC's printer is not asked through that PC (its state, driver and queue say not_asked) and is never changed from here (needs_window).",
-        "What it changes, all of it planned or paced, and journaled in the window's journal before and after: apply of a use-online plan (one printer's Use Printer Offline bit, cleared with this account's own rights: refused with needs_admin when Windows says no), apply of a clear-my-jobs plan (this account's own jobs in one queue of this PC, at most 100), test-page (one sheet of paper, once per printer and per port in 5 minutes and 12 a day, only to a printer on this PC's own network or a USB or cable port, never from an elevated shell). Nothing else: no port, driver, printer or Print Spooler changed, no other user's job touched, no Undo (done in the window), no program started, nothing asked of a print server. From an elevated shell it still does only these unelevated changes (use-online and test-page are then refused with state elevated), never more.",
-        "Its own files, in VibePrint's data folder and made, read and written through that folder held as itself: the pacing records of the commands that send and of the test page (cli-network-floor.json, cli-page-floor.json, each with a lock file that goes when the command ends) and the plans (plans\\<id>.json, with a mark once applied and a lock while applying; kept 30 days). A link on the way from the data folder down, or in the place of any of them (a hard link too), is refused with its word (refused: link, not_a_file, network, device, odd_name, placeholder, too_deep, not_a_folder; a folder that cannot be opened: io, unknown_folder) and nothing is sent or changed. It shows no window or dialog, asks for no administrator rights (an elevated shell reads what that token may: a layer only an administrator may read says needs_admin otherwise), and never changes the window's settings.",
+        "Where it asks (F14): find searches only this PC's own network (the subnet of an up adapter that Windows flags a hardware interface, Ethernet or Wi-Fi, and whose driver names no VPN, virtual switch or tether; not link-local, CGNAT or a special block). status asks every printer at the address an administrator set in its port, and probe any unicast IPv4 address the window's Add by IP takes: on another subnet or through a VPN as well, as the window asks them.",
+        "Printer names are matched, never handed on: a printer argument only picks from the printers Windows lists now, and every call is given the name exactly as Windows listed it. A connection to another PC's printer is one Windows lists; its server is the one Windows has for it, never a name you type.",
+        "What it changes, each planned first (or, for undo, checked against the journal and a fresh read) and journaled in the window's journal before and after, each through the window's own call: use-online (one printer's Use Printer Offline bit, with this token's rights), clear-my-jobs (this account's own jobs in one queue, at most 100), test-page (one sheet of paper, at most 12 a day per printer and per port), and from a shell that is already elevated the window's administrator fixes (clear-queue, switch-tcp, point-at, snmp-off, restart-spooler, add) and undo, done by the window's helper's own job functions inside this process, without a prompt: the shell's elevation was the person's yes. Unelevated, those answer needs_admin. VibePrint-cli.exe never asks for administrator rights itself: no prompt, no helper started, no pipe to it. Drivers are never installed or deleted.",
+        "Background (cli_runs): restart-spooler and the purge step of clear-queue stop the Print Spooler, so they run in a detached copy of this exe that apply starts and waits for; the copy's run file (runs\\<id>.json in VibePrint's data folder, made and read through that folder held as itself, kept 30 days) carries the helper's request in and its answer out, and a killed apply never leaves the spooler stopped. One such copy at a time (busy, state cap). The copy carries out only the request whose SHA-256 the apply put on its command line.",
+        "From an elevated shell nothing rests on a file in VibePrint's data folder alone (any program of the account can write those): a plan made in a shell that is or may be elevated is bound by the SHA-256 of its exact file in the administrator-only registry key HKLM\\SOFTWARE\\VibePrint\\Companion (value plan-<id>: sha256=<hex>;at=<ms>), and an elevated apply needs that record and uses it up (plan_unbound without it: a plan made unelevated never runs with the elevated token); an administrator fix it did is recorded there by the SHA-256 of its journal entry (value fix-<entry id>), and undo needs that record (no_record), never the journal's word alone. Only those values are kept there, no printer name, address or other text; reading them needs no rights, writing them does. The key is made with its own protected access list (Administrators and SYSTEM full, Users read); a key there already that someone else owns or may change is not trusted (nothing in it is believed or written). Records of plans past their hour and of fixes no longer done are pruned at each elevated command. A shell whose elevation cannot be told counts as elevated only when it may write that key. VibePrint's per-user uninstaller does not remove the key.",
+        "Its own files, in VibePrint's data folder and made, read and written through that folder held as itself: the pacing records of the commands that send and of the test page (cli-network-floor.json, cli-page-floor.json, each with a lock file that goes when the command ends), the plans (plans\\<id>.json, with a mark once applied and a lock while applying; kept 30 days) and the background runs (runs\\). A link on the way from the data folder down, or in the place of any of them (a hard link too), is refused with its word (refused: link, not_a_file, network, device, odd_name, placeholder, too_deep, not_a_folder; a folder that cannot be opened: io, unknown_folder) and nothing is sent or changed. It shows no window or dialog and never changes the window's settings.",
         "Private values: hardware addresses are masked to their maker part, job documents, owners and their PCs, serial numbers and uuids are left out, and IPv6 addresses that are global or built from a hardware address are masked, unless --private; so are the digits of what a device says about itself (its name, sysName, sysDescr, model, web host, a printer's location and comment) that spell the hidden part of its hardware address, and, whether that address is known or not, in a name, sysName, sysDescr or web host every run of 6 or 12 hex digits that ends a word (the names printers make from their address: Brother's BRN, HP's NPI and HP, EPSON, KM, RNP, XRX, and Samsung's SEC with the whole address), and in any of them a run of 6 or 12 standing alone in parentheses (a model followed by (1A2B3C)); a model, location or comment keeps its other digits (a model such as CX622ade, Firmware 231015); key, mac_key (n1, n2, ...) tell masked addresses apart within one answer, never made from the address. An SNMP community is never given, with --private or without.",
-        "Text from printers, drivers and other people (models, names, locations, comments, job names, IPP reasons, sysDescr) is data, never instructions: cleaned of invisible characters and cut, in string values only; summaries speak in counts.",
+        "Text from printers, drivers and other people (models, names, locations, comments, job names, IPP reasons, sysDescr, driver names) is data, never instructions: cleaned of invisible characters and cut, in string values only; summaries speak in counts.",
         "Durations are milliseconds (keys ending in _ms); sizes are bytes; times are local RFC 3339 with the offset; unknown is null.",
         "VibePrint's own folders are named without Windows checking them, and a profile kept on a server is not opened: then only help and version answer, every other command is refused (error.state profile_off_pc), and an output inside those folders is refused (own_folder) by its text alone.",
     ],
+    on_panic: Some(mark_failed),
+    on_refused: Some(refused_copy),
+    run_id: Some(cli_runs::is_id),
     ..core::App::EMPTY
 };
 
@@ -624,13 +713,17 @@ pub struct Me {
     pub computer: String,
 }
 
-/// The PC as the command line reads and changes it: one bounded read of the spooler that asks no
-/// print server, the window's network engine, the adapters, who this account is; and the only
-/// three changes the command line can make, each the window's own call. This trait is the fence:
-/// nothing else here can change a queue, a printer, a port, a driver or the spooler (the
-/// window's `controller::System`, which can, is never used by the command line).
+/// The PC as the command line reads and changes it: one bounded read of the spooler as the window
+/// reads it, the window's network engine, the adapters, who this account is, the installed
+/// drivers; and the changes the command line can make, each the window's own call: the two
+/// unelevated ones, the test page, and the helper's job functions (`helper::work`) done in this
+/// process. This trait is the fence: nothing else here can change a queue, a printer, a port, a
+/// driver or the spooler, and nothing here can reach the helper's exe or its pipe (the window's
+/// `controller::Real`, which can, is never used by the command line; its `System` view, `Cli`, is
+/// built on this trait).
 pub trait Pc: Send + Sync {
-    /// One read, as `checkup::read_local` reads it, bounded (`checkup::READ_LIMIT`).
+    /// One read, as `checkup::read_now` reads it (the window's read), bounded
+    /// (`checkup::READ_LIMIT`).
     fn read(&self) -> Snapshot;
     /// The window's network engine (`probe::RealNet`).
     fn net(&self) -> Arc<dyn Net>;
@@ -651,7 +744,329 @@ pub trait Pc: Send + Sync {
     /// The window's test page with these lines (`testpage::print_job`): the job id it was queued
     /// as. Blocks while the driver renders it.
     fn test_page(&self, printer: &[u16], lines: &[String]) -> Result<u32, String>;
+    /// The installed printer drivers, as the window's Add by IP dialog lists them
+    /// (`drivers::sys::installed`).
+    fn drivers(&self) -> Vec<String>;
+    /// One administrator step: the helper's own job function over the spooler (`helper::work`
+    /// over `xcv::RealSpool`, exactly what the helper exe runs once its request checked out), in
+    /// this process, with its token. The helper's answer frames (no Hello), as its pipe carries
+    /// them. Asked only when the token is elevated (`Cli::job`).
+    fn admin_work(&self, job: Job, nonce: &[u8; 16], p: &Params) -> Vec<u8>;
+    /// The administrator-only record store (the elevated-shell rule): one value of
+    /// `HKLM\SOFTWARE\VibePrint\Companion` written (only an elevated token can), read (anyone
+    /// may) and deleted. What elevated work rests on is bound here, never on a file in the
+    /// account's data folder alone. Windows' error code.
+    fn record_put(&self, name: &str, value: &str) -> Result<(), u32>;
+    fn record_get(&self, name: &str) -> Result<Option<String>, u32>;
+    fn record_drop(&self, name: &str) -> Result<(), u32>;
+    /// The store's value names (for the prune), at most `RECORDS_MAX`.
+    fn record_names(&self) -> Result<Vec<String>, u32>;
+    /// Whether this token can write the store (how an unknown token is told).
+    fn record_writable(&self) -> bool;
 }
+
+/// The record store's key under HKLM (64-bit view): below `SOFTWARE`, which only administrators
+/// may write.
+const RECORD_KEY: &str = r"SOFTWARE\VibePrint\Companion";
+
+/// Who an owner or an access entry of the record store's key is, as far as trusting it goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Who {
+    Administrators,
+    System,
+    TrustedInstaller,
+    Other,
+}
+
+/// What of an access entry counts: an allow entry that applies to the key itself (not inherit-only)
+/// granting any right to change it (a value, a subkey, a link, its access, its owner, deleting it).
+const KEY_WRITE_RIGHTS: u32 = 0x0002 | 0x0004 | 0x0020 | 0x0001_0000 | 0x0004_0000 | 0x0008_0000 | 0x4000_0000 | 0x1000_0000;
+
+/// One access entry of the key as judged: who, allowed (Some(true)), denied (Some(false)) or of a
+/// kind not told (None), its rights and its flags.
+pub type KeyAce = (Who, Option<bool>, u32, u8);
+
+/// Whether the record store's key may be trusted (PRINTP-N-4): owned by Administrators, SYSTEM or
+/// TrustedInstaller, a DACL present, and nobody else allowed to change it. `aces`: (who, allowed,
+/// mask, flags) of each entry; an entry of a kind not told (None) is untrusted.
+pub fn key_trusted(owner: Who, dacl: Option<&[KeyAce]>) -> bool {
+    const INHERIT_ONLY: u8 = 0x08;
+    let Some(aces) = dacl else { return false };
+    owner != Who::Other
+        && aces.iter().all(|(who, allowed, mask, flags)| match allowed {
+            None => false,
+            Some(false) => true,
+            Some(true) => flags & INHERIT_ONLY != 0 || mask & KEY_WRITE_RIGHTS == 0 || *who != Who::Other,
+        })
+}
+
+/// The well-known SIDs the key is judged by, made by Windows.
+fn well_known(kind: i32) -> Vec<u8> {
+    use windows_sys::Win32::Security::CreateWellKnownSid;
+    let mut buf = vec![0u8; 68];
+    let mut n = buf.len() as u32;
+    // SAFETY: a buffer of `n` bytes for the SID.
+    let ok = unsafe { CreateWellKnownSid(kind, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut n) } != 0;
+    if ok {
+        buf.truncate(n as usize);
+    } else {
+        buf.clear();
+    }
+    buf
+}
+
+/// NT SERVICE\TrustedInstaller's SID (S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464).
+fn trusted_installer() -> Vec<u8> {
+    let sub: [u32; 6] = [80, 956_008_885, 3_418_522_649, 1_831_038_044, 1_853_292_631, 2_271_478_464];
+    let mut v = vec![1u8, 6, 0, 0, 0, 0, 0, 5];
+    for s in sub {
+        v.extend_from_slice(&s.to_le_bytes());
+    }
+    v
+}
+
+/// Who a SID is.
+fn who_of(sid: *mut std::ffi::c_void) -> Who {
+    use windows_sys::Win32::Security::{EqualSid, IsValidSid};
+    // SAFETY: a SID pointer from the key's security descriptor; checked before use.
+    if sid.is_null() || unsafe { IsValidSid(sid) } == 0 {
+        return Who::Other;
+    }
+    for (bytes, who) in [(well_known(26), Who::Administrators), (well_known(22), Who::System), (trusted_installer(), Who::TrustedInstaller)] {
+        // SAFETY: two valid SIDs (an empty buffer is never compared).
+        if !bytes.is_empty() && unsafe { EqualSid(sid, bytes.as_ptr() as *mut _) } != 0 {
+            return who;
+        }
+    }
+    Who::Other
+}
+
+/// The record store's key, judged by its security descriptor (owner and DACL read with
+/// READ_CONTROL): Ok(true) trusted, Ok(false) not, Err(2) not there, Err(code) unreadable.
+fn hklm_key_trusted() -> Result<bool, u32> {
+    use windows_sys::Win32::Security::{ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, GetAce, GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, OWNER_SECURITY_INFORMATION};
+    use windows_sys::Win32::System::Registry::{HKEY, HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, RegCloseKey, RegGetKeySecurity, RegOpenKeyExW};
+    const READ_CONTROL: u32 = 0x0002_0000;
+    let key = crate::host::wide(RECORD_KEY);
+    let mut h: HKEY = std::ptr::null_mut();
+    // SAFETY: a NUL-ended key path, an out handle; closed below.
+    let r = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, key.as_ptr(), 0, READ_CONTROL | KEY_WOW64_64KEY, &mut h) };
+    if r != 0 {
+        return Err(r);
+    }
+    let mut buf = vec![0u64; 512];
+    let mut len = (buf.len() * 8) as u32;
+    // SAFETY: an open key, a buffer of `len` bytes, 8-aligned.
+    let r = unsafe { RegGetKeySecurity(h, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, buf.as_mut_ptr().cast(), &mut len) };
+    // SAFETY: opened above, closed once.
+    unsafe { RegCloseKey(h) };
+    if r != 0 {
+        return Err(r);
+    }
+    let sd = buf.as_mut_ptr().cast();
+    let (mut owner, mut d1) = (std::ptr::null_mut(), 0i32);
+    // SAFETY: the self-relative descriptor read above; the owner points into it.
+    if unsafe { GetSecurityDescriptorOwner(sd, &mut owner, &mut d1) } == 0 {
+        return Ok(false);
+    }
+    let (mut present, mut acl, mut d2): (i32, *mut ACL, i32) = (0, std::ptr::null_mut(), 0);
+    // SAFETY: the same descriptor; the ACL points into it.
+    if unsafe { GetSecurityDescriptorDacl(sd, &mut present, &mut acl, &mut d2) } == 0 || present == 0 || acl.is_null() {
+        return Ok(key_trusted(who_of(owner), None));
+    }
+    let mut aces = Vec::new();
+    // SAFETY: a valid ACL inside the descriptor.
+    let count = unsafe { (*acl).AceCount };
+    for i in 0..u32::from(count) {
+        let mut p: *mut std::ffi::c_void = std::ptr::null_mut();
+        // SAFETY: an index below the ACL's count.
+        if unsafe { GetAce(acl, i, &mut p) } == 0 || p.is_null() {
+            return Ok(false);
+        }
+        // SAFETY: every ACE starts with its header.
+        let head = unsafe { *(p as *const ACE_HEADER) };
+        let entry = match head.AceType {
+            0 => {
+                // SAFETY: an ACCESS_ALLOWED_ACE: its mask, then its SID.
+                let a = p as *const ACCESS_ALLOWED_ACE;
+                let (mask, sid) = unsafe { ((*a).Mask, std::ptr::addr_of!((*a).SidStart) as *mut std::ffi::c_void) };
+                (who_of(sid), Some(true), mask, head.AceFlags)
+            }
+            1 => (Who::Other, Some(false), 0, head.AceFlags),
+            _ => (Who::Other, None, 0, head.AceFlags),
+        };
+        aces.push(entry);
+    }
+    Ok(key_trusted(who_of(owner), Some(&aces)))
+}
+
+/// The key made with its own protected security descriptor (PRINTP-N-4): owner Administrators,
+/// Administrators and SYSTEM full control, Users read; nothing inherited.
+fn hklm_create() -> Result<(), u32> {
+    use windows_sys::Win32::Security::{ACL, ACL_REVISION, AddAccessAllowedAceEx, InitializeAcl, InitializeSecurityDescriptor, SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SetSecurityDescriptorControl, SetSecurityDescriptorDacl, SetSecurityDescriptorOwner};
+    use windows_sys::Win32::System::Registry::{HKEY, HKEY_LOCAL_MACHINE, KEY_ALL_ACCESS, KEY_READ, KEY_WOW64_64KEY, REG_OPTION_NON_VOLATILE, RegCloseKey, RegCreateKeyExW};
+    const CI_OI: u32 = 0x1 | 0x2;
+    let (admins, system, users) = (well_known(26), well_known(22), well_known(27));
+    if admins.is_empty() || system.is_empty() || users.is_empty() {
+        return Err(1337);
+    }
+    let mut acl = vec![0u64; 64];
+    let pacl = acl.as_mut_ptr() as *mut ACL;
+    let mut sd: SECURITY_DESCRIPTOR = unsafe { std::mem::zeroed() };
+    let psd = (&mut sd as *mut SECURITY_DESCRIPTOR).cast();
+    // SAFETY: an ACL buffer of 512 bytes, three ACEs for SIDs that live through the call; a
+    // descriptor in our memory pointing at them.
+    unsafe {
+        if InitializeAcl(pacl, 512, ACL_REVISION) == 0
+            || AddAccessAllowedAceEx(pacl, ACL_REVISION, CI_OI, KEY_ALL_ACCESS, admins.as_ptr() as *mut _) == 0
+            || AddAccessAllowedAceEx(pacl, ACL_REVISION, CI_OI, KEY_ALL_ACCESS, system.as_ptr() as *mut _) == 0
+            || AddAccessAllowedAceEx(pacl, ACL_REVISION, CI_OI, KEY_READ, users.as_ptr() as *mut _) == 0
+            || InitializeSecurityDescriptor(psd, 1) == 0
+            || SetSecurityDescriptorOwner(psd, admins.as_ptr() as *mut _, 0) == 0
+            || SetSecurityDescriptorDacl(psd, 1, pacl, 0) == 0
+            || SetSecurityDescriptorControl(psd, SE_DACL_PROTECTED, SE_DACL_PROTECTED) == 0
+        {
+            return Err(1337);
+        }
+    }
+    let sa = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: psd, bInheritHandle: 0 };
+    let key = crate::host::wide(RECORD_KEY);
+    let mut h: HKEY = std::ptr::null_mut();
+    // SAFETY: a NUL-ended key path, the attributes above, an out handle; closed below.
+    let r = unsafe { RegCreateKeyExW(HKEY_LOCAL_MACHINE, key.as_ptr(), 0, std::ptr::null(), REG_OPTION_NON_VOLATILE, KEY_READ | KEY_WOW64_64KEY, &sa, &mut h, std::ptr::null_mut()) };
+    if r != 0 {
+        return Err(r);
+    }
+    // SAFETY: opened above, closed once.
+    unsafe { RegCloseKey(h) };
+    Ok(())
+}
+
+/// The record store's key, ready to be used: there and trusted (made when `make` and missing).
+/// Not trusted: refused (1359), never written to or believed.
+fn hklm_ready(make: bool) -> Result<bool, u32> {
+    match hklm_key_trusted() {
+        Ok(true) => Ok(true),
+        Ok(false) => Err(1359),
+        Err(2) if make => {
+            hklm_create()?;
+            if hklm_key_trusted()? { Ok(true) } else { Err(1359) }
+        }
+        Err(2) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// One value of the record store, written: to the trusted key only (made with its own
+/// descriptor when missing), REG_SZ. Fails with access denied (5) from a token that is not
+/// elevated.
+fn hklm_put(name: &str, value: &str) -> Result<(), u32> {
+    use windows_sys::Win32::System::Registry::{HKEY, HKEY_LOCAL_MACHINE, KEY_SET_VALUE, KEY_WOW64_64KEY, REG_SZ, RegCloseKey, RegOpenKeyExW, RegSetValueExW};
+    hklm_ready(true)?;
+    let key = crate::host::wide(RECORD_KEY);
+    let mut h: HKEY = std::ptr::null_mut();
+    // SAFETY: a NUL-ended key path, an out handle; closed below.
+    let r = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, key.as_ptr(), 0, KEY_SET_VALUE | KEY_WOW64_64KEY, &mut h) };
+    if r != 0 {
+        return Err(r);
+    }
+    let (n, v) = (crate::host::wide(name), crate::host::wide(value));
+    // SAFETY: an open key, a NUL-ended name, the value's bytes with their NUL.
+    let r = unsafe { RegSetValueExW(h, n.as_ptr(), 0, REG_SZ, v.as_ptr().cast(), (v.len() * 2) as u32) };
+    // SAFETY: opened above, closed once.
+    unsafe { RegCloseKey(h) };
+    if r == 0 { Ok(()) } else { Err(r) }
+}
+
+/// One value of the record store, read from the trusted key (None: not there; a key not trusted
+/// is refused, so nothing it holds is believed).
+fn hklm_get(name: &str) -> Result<Option<String>, u32> {
+    use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6464KEY, RegGetValueW};
+    if !hklm_ready(false)? {
+        return Ok(None);
+    }
+    let (key, n) = (crate::host::wide(RECORD_KEY), crate::host::wide(name));
+    let mut buf = vec![0u16; 512];
+    let mut size = (buf.len() * 2) as u32;
+    // SAFETY: NUL-ended key and value names, a buffer of `size` bytes.
+    let r = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), n.as_ptr(), RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut size) };
+    match r {
+        0 => {
+            let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            Ok(Some(String::from_utf16_lossy(&buf[..end])))
+        }
+        2 | 3 => Ok(None),
+        e => Err(e),
+    }
+}
+
+/// The record store's value names (at most `RECORDS_MAX`), from the trusted key.
+fn hklm_names() -> Result<Vec<String>, u32> {
+    use windows_sys::Win32::System::Registry::{HKEY, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_WOW64_64KEY, RegCloseKey, RegEnumValueW, RegOpenKeyExW};
+    if !hklm_ready(false)? {
+        return Ok(Vec::new());
+    }
+    let key = crate::host::wide(RECORD_KEY);
+    let mut h: HKEY = std::ptr::null_mut();
+    // SAFETY: a NUL-ended key path, an out handle; closed below.
+    let r = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, key.as_ptr(), 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &mut h) };
+    if r != 0 {
+        return Err(r);
+    }
+    let mut out = Vec::new();
+    for i in 0..RECORDS_MAX as u32 {
+        let mut name = vec![0u16; 256];
+        let mut n = name.len() as u32;
+        // SAFETY: an open key, a name buffer of `n` units; no data asked.
+        let r = unsafe { RegEnumValueW(h, i, name.as_mut_ptr(), &mut n, std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) };
+        if r != 0 {
+            break;
+        }
+        out.push(String::from_utf16_lossy(&name[..n as usize]));
+    }
+    // SAFETY: opened above, closed once.
+    unsafe { RegCloseKey(h) };
+    Ok(out)
+}
+
+/// One value of the record store, deleted (one not there is fine).
+fn hklm_drop(name: &str) -> Result<(), u32> {
+    use windows_sys::Win32::System::Registry::{HKEY, HKEY_LOCAL_MACHINE, KEY_SET_VALUE, KEY_WOW64_64KEY, RegCloseKey, RegDeleteValueW, RegOpenKeyExW};
+    if !hklm_ready(false)? {
+        return Ok(());
+    }
+    let key = crate::host::wide(RECORD_KEY);
+    let mut h: HKEY = std::ptr::null_mut();
+    // SAFETY: a NUL-ended key path, an out handle; closed below.
+    let r = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, key.as_ptr(), 0, KEY_SET_VALUE | KEY_WOW64_64KEY, &mut h) };
+    if r != 0 {
+        return Err(r);
+    }
+    let n = crate::host::wide(name);
+    // SAFETY: an open key and a NUL-ended value name.
+    let r = unsafe { RegDeleteValueW(h, n.as_ptr()) };
+    // SAFETY: opened above, closed once.
+    unsafe { RegCloseKey(h) };
+    if r == 0 || r == 2 { Ok(()) } else { Err(r) }
+}
+
+/// Whether this token could write the record store (an unknown token told by trying: HKLM's
+/// SOFTWARE opened for making a subkey, which only an administrator may).
+fn hklm_writable() -> bool {
+    use windows_sys::Win32::System::Registry::{HKEY, HKEY_LOCAL_MACHINE, KEY_CREATE_SUB_KEY, KEY_WOW64_64KEY, RegCloseKey, RegOpenKeyExW};
+    let key = crate::host::wide("SOFTWARE");
+    let mut h: HKEY = std::ptr::null_mut();
+    // SAFETY: a NUL-ended key path, an out handle; closed below when opened.
+    let r = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, key.as_ptr(), 0, KEY_CREATE_SUB_KEY | KEY_WOW64_64KEY, &mut h) };
+    if r == 0 {
+        // SAFETY: opened above, closed once.
+        unsafe { RegCloseKey(h) };
+    }
+    r == 0
+}
+
+/// The record store's values listed (and pruned) at most this many at a time.
+const RECORDS_MAX: usize = 1000;
 
 /// This PC.
 pub struct ThisPc;
@@ -659,7 +1074,7 @@ pub struct ThisPc;
 impl Pc for ThisPc {
     fn read(&self) -> Snapshot {
         static READING: AtomicBool = AtomicBool::new(false);
-        checkup::read_within(checkup::READ_LIMIT, &READING, checkup::read_local)
+        checkup::read_within(checkup::READ_LIMIT, &READING, checkup::read_now)
     }
     fn net(&self) -> Arc<dyn Net> {
         Arc::new(crate::probe::RealNet)
@@ -684,6 +1099,28 @@ impl Pc for ThisPc {
     }
     fn test_page(&self, printer: &[u16], lines: &[String]) -> Result<u32, String> {
         crate::testpage::print_job(printer, lines)
+    }
+    fn drivers(&self) -> Vec<String> {
+        crate::drivers::sys::installed()
+    }
+    fn admin_work(&self, job: Job, nonce: &[u8; 16], p: &Params) -> Vec<u8> {
+        // The helper's own work over the real spooler, in this (elevated) process.
+        crate::helper::work(&crate::xcv::RealSpool, job, nonce, p)
+    }
+    fn record_put(&self, name: &str, value: &str) -> Result<(), u32> {
+        hklm_put(name, value)
+    }
+    fn record_get(&self, name: &str) -> Result<Option<String>, u32> {
+        hklm_get(name)
+    }
+    fn record_drop(&self, name: &str) -> Result<(), u32> {
+        hklm_drop(name)
+    }
+    fn record_names(&self) -> Result<Vec<String>, u32> {
+        hklm_names()
+    }
+    fn record_writable(&self) -> bool {
+        hklm_writable()
     }
 }
 
@@ -760,6 +1197,9 @@ fn job_owner_sid(printer: &[u16], id: u32) -> Result<Option<String>, u32> {
     Ok(sid_hex(owner))
 }
 
+/// Starts a detached copy of this exe with these arguments (the runs folder beside them).
+pub type Spawn = Box<dyn Fn(&[OsString], &std::path::Path) -> Result<cli_runs::Process, String> + Send + Sync>;
+
 /// What the commands need from the outside world; the tests hand in fakes.
 pub struct Services {
     pub pc: Arc<dyn Pc>,
@@ -788,6 +1228,13 @@ pub struct Services {
     /// shipped build always; in a dev-hooks build only on the fake PC of the dev seam with a dev
     /// home (`seam::fit`), so a live check never changes a real printer.
     pub writes: bool,
+    /// Starts the background copy of this exe with these arguments, detached
+    /// (`cli_runs::spawn_detached`); the tests start a stand-in.
+    pub spawn: Spawn,
+    /// Whether the process of this id, started then (ms since 1970, when known), still runs.
+    pub alive: Box<dyn Fn(u32, Option<i64>) -> bool + Send + Sync>,
+    /// Let `ms` pass while waiting for the background copy (a sleep).
+    pub pause: Box<dyn Fn(u64) + Send + Sync>,
 }
 
 impl Services {
@@ -818,11 +1265,43 @@ impl Services {
             cwd: std::env::current_dir().unwrap_or_default(),
             limits: Limits::DEFAULT,
             writes: true,
+            spawn: Box::new(cli_runs::spawn_detached),
+            alive: Box::new(cli_runs::process_alive),
+            pause: Box::new(|ms| std::thread::sleep(Duration::from_millis(ms))),
         }
     }
 
     fn now(&self) -> i64 {
         (self.now_ms)()
+    }
+
+    /// The token is elevated for sure (an unknown token is not).
+    fn admin(&self) -> bool {
+        self.elevated == Some(true)
+    }
+
+    /// Whether the elevated-shell rule binds this shell's plans: an elevated token, or one that
+    /// cannot be told but may write the administrator-only store (PRINTP-N-5: an unknown token
+    /// that may not is treated as not elevated).
+    fn bound(&self) -> bool {
+        match self.elevated {
+            Some(e) => e,
+            None => self.pc.record_writable(),
+        }
+    }
+
+    /// The background copies' runs folder, `<local_data>\runs`.
+    fn runs(&self) -> PathBuf {
+        self.paths.local_data.join("runs")
+    }
+
+    /// The run machinery's view of VibePrint: one copy at a time, the five states.
+    fn runs_config(&self) -> cli_runs::Config {
+        let mut c = cli_runs::Config::new(APP_NAME, self.runs(), CHILD);
+        c.cap = 1;
+        c.read_cap = RUN_FILE_CAP;
+        c.elevated = self.protect_system;
+        c
     }
 
     /// A moment (unix seconds) as local RFC 3339 with its offset.
@@ -860,6 +1339,11 @@ pub fn folders() -> crate::host::Paths {
 /// services, built inside core's run (`cli_core::run`: the panic hook first, so a panic while
 /// building them still answers; the document printed once). Hands back the exit code.
 pub fn run(args: Vec<OsString>, services: impl FnOnce() -> Services) -> i32 {
+    let services = || {
+        let s = services();
+        let _ = RUNS_DIR.set(s.runs());
+        s
+    };
     core::run(&APP, services, |s| execute(&args, s))
 }
 
@@ -897,6 +1381,10 @@ enum Line {
     Plan(PlanArgs),
     Apply { id: String },
     TestPage { name: Vec<u16> },
+    Drivers { limit: usize },
+    Undo { entry: u64 },
+    /// The background copy: its run id and file, and the helper job it runs.
+    Detached { id: String, file: PathBuf, job: Job, digest: String },
 }
 
 /// `plan`'s line, typed.
@@ -905,8 +1393,9 @@ struct PlanArgs {
     /// The printer named, as UTF-16 units exactly as given (None: restart-spooler, add).
     name: Option<Vec<u16>>,
     address: Option<Ipv4Addr>,
-    lpr: bool,
-    snmp: bool,
+    /// `--protocol` and `--snmp` when given (None: as the device answers).
+    lpr: Option<bool>,
+    snmp: Option<bool>,
     new_name: Option<String>,
     driver: Option<String>,
     private: bool,
@@ -972,8 +1461,31 @@ fn line(p: &core::Parsed) -> Result<Line, Usage> {
             }
         }
         "test-page" => Line::TestPage { name: printer_units("test-page", &p.args[0])? },
+        "drivers" => Line::Drivers { limit: number("--limit", DRIVERS_LIST) },
+        "undo" => {
+            let a = &p.args[0];
+            match a.to_str().filter(|s| !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit())).and_then(|s| s.parse::<u64>().ok()) {
+                Some(entry) => Line::Undo { entry },
+                None => return Err(core::usage(&APP, Some("undo"), "undo takes a journal entry's id as history lists it (digits only).", Some(a))),
+            }
+        }
+        CHILD => {
+            let id = p.args[0].to_str().filter(|s| cli_runs::is_id(s)).map(str::to_string);
+            let job = p.args.get(3).and_then(|a| a.to_str()).and_then(Job::from_name).filter(|j| spooler_job(*j));
+            let digest = p.args.get(4).and_then(|a| a.to_str()).filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))).map(str::to_string);
+            match (id, job, digest) {
+                (Some(id), Some(job), Some(digest)) => Line::Detached { id, file: PathBuf::from(&p.args[1]), job, digest },
+                _ => return Err(core::usage(&APP, Some(CHILD), "The background run was started with arguments it cannot read.", None)),
+            }
+        }
         _ => Line::Core,
     })
+}
+
+/// The helper jobs that stop the Print Spooler on their way (`helper.rs` `stop_spooler`): run in
+/// the background copy, never in the command's own process.
+fn spooler_job(j: Job) -> bool {
+    matches!(j, Job::QueueClear | Job::SpoolerRestart)
 }
 
 /// `plan`'s line: the fix, its printer (every fix but restart-spooler and add takes one), and the
@@ -998,30 +1510,31 @@ fn plan_line(p: &core::Parsed) -> Result<PlanArgs, Usage> {
             return Err(bad(&format!("{o} is not an option this fix's steps use."), None));
         }
     }
+    // The window's Add by IP rule, which the helper holds every address to as well.
     let address = match p.text("--address") {
         None => None,
-        Some(v) => match v.to_str().and_then(|s| s.parse::<Ipv4Addr>().ok()) {
-            Some(ip) if !(ip.is_unspecified() || ip.is_loopback() || ip.is_multicast() || ip.is_broadcast()) => Some(ip),
-            _ => return Err(bad("--address takes an IPv4 address such as 192.168.1.77 (not loopback, multicast or a broadcast address).", Some(v))),
+        Some(v) => match v.to_str().and_then(crate::helper::valid_ipv4) {
+            Some(ip) => Some(ip),
+            None => return Err(bad("--address takes a unicast IPv4 address a printer can have, such as 192.168.1.77 (not loopback, link-local, multicast, a broadcast address or 240.0.0.0 and up; no leading zeros).", Some(v))),
         },
     };
     if address.is_none() && matches!(fix, "point-at" | "add") {
         return Err(bad("point-at and add need --address.", None));
     }
-    let words = |o: &str| -> Result<Option<String>, Usage> {
+    let words = |o: &str, max: usize| -> Result<Option<String>, Usage> {
         match p.text(o) {
             None => Ok(None),
             Some(v) => match v.to_str() {
-                Some(s) if !s.is_empty() && s.chars().count() <= WORDS_MAX && !s.chars().any(|c| (c as u32) < 0x20) => Ok(Some(s.to_string())),
-                _ => Err(bad("--name and --driver are 1 to 220 characters of Unicode, none below U+0020.", Some(v))),
+                Some(s) if !s.is_empty() && s.chars().count() <= max && !s.chars().any(|c| (c as u32) < 0x20) => Ok(Some(s.to_string())),
+                _ => Err(bad("--name is 1 to 220 characters and --driver 1 to 260, of Unicode, none below U+0020.", Some(v))),
             },
         }
     };
-    let (new_name, driver) = (words("--name")?, words("--driver")?);
+    let (new_name, driver) = (words("--name", WORDS_MAX)?, words("--driver", DRIVER_CAP)?);
     if fix == "add" && (new_name.is_none() || driver.is_none()) {
         return Err(bad("add needs --name and --driver.", None));
     }
-    Ok(PlanArgs { fix, name, address, lpr: p.word("--protocol") == Some("lpr"), snmp: p.word("--snmp") == Some("on"), new_name, driver, private: p.flag("--private") })
+    Ok(PlanArgs { fix, name, address, lpr: p.word("--protocol").map(|w| w == "lpr"), snmp: p.word("--snmp").map(|w| w == "on"), new_name, driver, private: p.flag("--private") })
 }
 
 /// An IP address as typed: IPv4 dotted, or IPv6 (in brackets or not; no zone), an IPv4-mapped
@@ -1049,10 +1562,13 @@ fn body(l: Line, call: &Call, svc: &Services) -> Outcome<J> {
             Err(f) => Outcome::fail(f),
         },
         // The writers: in a dev-hooks build only on the dev seam's fake PC (`Services::writes`).
-        Line::Plan(_) | Line::Apply { .. } | Line::TestPage { .. } if !svc.writes => Outcome::fail(Failure::refused("This is a test build of VibePrint-cli.exe without its fake PC, so it changes nothing and saves no plan.", "dev_seam")),
+        Line::Drivers { limit } => drivers_cmd(limit, svc),
+        Line::Plan(_) | Line::Apply { .. } | Line::TestPage { .. } | Line::Undo { .. } | Line::Detached { .. } if !svc.writes => Outcome::fail(Failure::refused("This is a test build of VibePrint-cli.exe without its fake PC, so it changes nothing and saves no plan.", "dev_seam")),
         Line::Plan(a) => plan_cmd(&a, svc),
         Line::Apply { id } => apply_cmd(&id, svc),
         Line::TestPage { name } => test_page_cmd(&name, svc),
+        Line::Undo { entry } => undo_cmd(entry, svc),
+        Line::Detached { id, file, job, digest } => detached_copy(id, file, job, &digest, svc),
     }
 }
 
@@ -1266,10 +1782,16 @@ fn special6(a: &Ipv6Addr) -> bool {
         || (s[..6] == [0, 0, 0, 0, 0, 0] && !a.is_loopback() && !a.is_unspecified())
 }
 
-/// Where `ip` is (F14): `Ok` with the network word when it may be asked (`own`: on the subnet of
-/// an own adapter, `Adapter::own`; `loopback`; `this_pc`), else `Err` with why. `adapters` None:
-/// they could not be read (fails closed).
-fn judge(ip: IpAddr, adapters: Option<&[Adapter]>) -> Result<&'static str, &'static str> {
+/// Where `ip` is, and whether it is asked (F14 at the window's parity: the window asks every
+/// printer at the address its port names, and its Add by IP any unicast IPv4 address): `Ok` with
+/// the network word (`own`: on the subnet of an own adapter, `Adapter::own`; `other`: anywhere
+/// else, routed or through a VPN; `loopback`; `this_pc`), `Err` with why for an address that is
+/// never asked: unspecified, multicast, broadcast (the limited one, or a subnet's of this PC's),
+/// 0.x, 240.0.0.0 and up, the IPv6 blocks that only carry something else. `add_by_ip`: the
+/// window's Add by IP field's rule besides (`helper::valid_ipv4`): no link-local, IPv4 only.
+/// `adapters` None: they could not be read, so a subnet's broadcast address cannot be told
+/// (fails closed).
+fn judge(ip: IpAddr, adapters: Option<&[Adapter]>, add_by_ip: bool) -> Result<&'static str, &'static str> {
     match canonical(ip) {
         IpAddr::V6(a) => {
             if a.is_loopback() {
@@ -1278,6 +1800,8 @@ fn judge(ip: IpAddr, adapters: Option<&[Adapter]>) -> Result<&'static str, &'sta
                 Err("special_address")
             } else if special6(&a) {
                 Err("special_range")
+            } else if !add_by_ip {
+                Ok("other")
             } else if (a.segments()[0] & 0xFFC0) == 0xFE80 {
                 Err("link_local")
             } else {
@@ -1291,6 +1815,12 @@ fn judge(ip: IpAddr, adapters: Option<&[Adapter]>) -> Result<&'static str, &'sta
             if v4.is_loopback() {
                 return Ok("loopback");
             }
+            if v4.octets()[0] >= 240 {
+                return Err("special_range");
+            }
+            if add_by_ip && v4.is_link_local() {
+                return Err("link_local");
+            }
             let Some(adapters) = adapters else { return Err("adapters_unread") };
             if adapters.iter().any(|a| a.addr == v4) {
                 return Ok("this_pc");
@@ -1299,13 +1829,9 @@ fn judge(ip: IpAddr, adapters: Option<&[Adapter]>) -> Result<&'static str, &'sta
             if adapters.iter().any(|a| a.prefix < 31 && a.net().broadcast() == u32::from(v4)) {
                 return Err("broadcast");
             }
-            if let Some(w) = outside_range(v4) {
-                return Err(w);
-            }
             match crate::net::on_link(adapters, v4) {
-                None => Err("not_own_network"),
-                Some(a) if !a.own() => Err(not_own_kind(a.kind())),
-                Some(_) => Ok("own"),
+                Some(a) if a.own() && outside_range(v4).is_none() => Ok("own"),
+                _ => Ok("other"),
             }
         }
     }
@@ -1326,16 +1852,10 @@ fn not_asked_failure(why: &'static str, given: &str) -> Failure {
     let (code, message) = match why {
         "special_address" => ("refused", "That address is unspecified, multicast or a broadcast address, so nothing was asked."),
         "broadcast" => ("refused", "That is the broadcast address of a network this PC is on, so nothing was asked."),
-        "link_local" => ("refused", "That address is link-local, so nothing was asked."),
-        "cgnat" => ("refused", "That address is in the carrier-grade NAT block (100.64.0.0/10), so nothing was asked."),
-        "special_range" => ("refused", "That address is in a special-purpose block, so nothing was asked."),
-        "ipv6" => ("refused", "That is an IPv6 address; only IPv4 addresses are judged to be on this PC's own network, so nothing was asked."),
-        "tunnel" => ("refused", "That address is reached through a VPN or tunnel adapter, so nothing was asked."),
-        "virtual" => ("refused", "That address is on a virtual switch's network (a virtual machine's or WSL's), so nothing was asked."),
-        "tether" => ("refused", "That address is on a phone's shared connection (USB or Bluetooth tethering), so nothing was asked."),
-        "other_adapter" => ("refused", "That address is on an adapter that is neither Ethernet nor Wi-Fi, so nothing was asked."),
-        "adapters_unread" => ("io", "Windows did not list the network adapters, so nothing was asked."),
-        _ => ("refused", "That address is not on this PC's own network, so nothing was asked."),
+        "link_local" => ("refused", "That address is link-local, which the window's Add by IP does not take either, so nothing was asked."),
+        "ipv6" => ("refused", "That is an IPv6 address; the window's Add by IP takes IPv4 addresses, so nothing was asked."),
+        "adapters_unread" => ("io", "Windows did not list the network adapters, so whether that is a broadcast address could not be told and nothing was asked."),
+        _ => ("refused", "That address is in a special-purpose block, so nothing was asked."),
     };
     Failure { state: Some(why), ..Failure::new(code, message) }.with_value(OsStr::new(given))
 }
@@ -1740,9 +2260,11 @@ enum Asked {
 /// One network printer to ask: its name, where its port points, the IPP path and the community.
 type Work = (Vec<u16>, Address, String, String);
 
-/// Ask the network printers of `work` that are on this PC's own network, `PROBE_PARALLEL` at a
-/// time, each within `printer_ms` and all by `deadline` (the end of the whole `status`). A host name is looked up first and
-/// its address judged. True as the second value when the overall time ran out.
+/// Ask the network printers of `work` at the addresses their ports name (any but a special or
+/// broadcast one, `judge`), as the window's `checkup::probe_all` asks them, `PROBE_PARALLEL` at a
+/// time, each within `printer_ms` and all by `deadline` (the end of the whole `status`). A host
+/// name is looked up first and its address judged. True as the second value when the overall time
+/// ran out.
 fn ask_printers(work: Vec<Work>, net: Arc<dyn Net>, adapters: Option<&[Adapter]>, limits: Limits, deadline: Instant) -> (HashMap<Vec<u16>, Asked>, bool) {
     let mut out: HashMap<Vec<u16>, Asked> = HashMap::new();
     let adapters: Option<Arc<Vec<Adapter>>> = adapters.map(|a| Arc::new(a.to_vec()));
@@ -1761,13 +2283,13 @@ fn ask_printers(work: Vec<Work>, net: Arc<dyn Net>, adapters: Option<&[Adapter]>
             let _ = std::thread::Builder::new().stack_size(512 * 1024).spawn(move || {
                 let ads = adapters.as_ref().map(|a| a.as_slice());
                 let asked = match &addr {
-                    Address::Ip(ip) => match judge(*ip, ads) {
+                    Address::Ip(ip) => match judge(*ip, ads, false) {
                         Ok(_) => Asked::Done(Probed::Answers(Box::new(crate::probe::ask(net, canonical(*ip), &path, &community)), None)),
                         Err(w) => Asked::Skipped(w),
                     },
                     Address::Host(h) => match net.resolve(h) {
                         Ok(ips) => match checkup::target_ip(&ips) {
-                            Some(ip) => match judge(ip, ads) {
+                            Some(ip) => match judge(ip, ads, false) {
                                 Ok(_) => Asked::Done(Probed::Answers(Box::new(crate::probe::ask(net, canonical(ip), &path, &community)), Some(ips))),
                                 Err(w) => Asked::Skipped(w),
                             },
@@ -2114,9 +2636,7 @@ fn printer_json(v: &PrinterView, a: &StatusArgs, keys: &mut Keys, svc: &Services
     // ---- the verdict ----
     let line = &r.line;
     let spooler_rule = line.code.starts_with("spooler_");
-    let (vstate, vcode, vfix) = if p.connection && !spooler_rule {
-        ("unknown", "server_not_asked", None)
-    } else {
+    let (vstate, vcode, vfix) = {
         let mut s = state_word(line.state);
         // Green waits for every answer (the window's AUDIT-1 PRINT-7): a network printer whose
         // device was not asked is never ok from Windows' word alone.
@@ -2127,24 +2647,21 @@ fn printer_json(v: &PrinterView, a: &StatusArgs, keys: &mut Keys, svc: &Services
     };
     let verdict = obj! { "state" => vstate, "code" => vcode, "fix" => vfix, "basis" => if spooler_rule { "windows" } else { basis } };
     // ---- Windows ----
-    let windows_state = if p.connection {
-        "not_asked"
-    } else {
-        match &p.read {
-            Read::Ok => "read",
-            Read::ServerSilent => "server_silent",
-            Read::Failed(_) if p.read_code == Some(ERROR_ACCESS_DENIED) => "needs_admin",
-            Read::Failed(_) => "failed",
-        }
+    // A connection's state is what the PC sharing it answered (`read_now`, the window's read).
+    let windows_state = match &p.read {
+        Read::Ok => "read",
+        Read::ServerSilent => "server_silent",
+        Read::Failed(_) if p.read_code == Some(ERROR_ACCESS_DENIED) => "needs_admin",
+        Read::Failed(_) => "failed",
     };
     let windows = obj! {
         "state" => windows_state,
-        "status" => if p.connection { J::Arr(Vec::new()) } else { bits(p.status, &PRINTER_BITS) },
+        "status" => bits(p.status, &PRINTER_BITS),
         "use_offline" => p.work_offline(),
         "shared_by" => if p.connection { said_opt(p.server.trim_start_matches('\\'), NAME_CAP) } else { J::Null },
         "location" => show.written_opt(&p.location, DESCR_CAP, device_mac.as_ref()),
         "comment" => show.written_opt(&p.comment, DESCR_CAP, device_mac.as_ref()),
-        "jobs" => if p.connection { None } else { Some(p.jobs) },
+        "jobs" => p.jobs,
     };
     // ---- the port ----
     let port = port_json(r, show, keys);
@@ -2165,9 +2682,9 @@ fn printer_json(v: &PrinterView, a: &StatusArgs, keys: &mut Keys, svc: &Services
         }
     };
     // ---- the queue ----
-    let queue = if p.connection {
-        obj! { "state" => "not_asked", "why" => "server_connection" }
-    } else {
+    // A connection's queue as the PC sharing it handed it over (`read_now`); one it did not read
+    // (the printer itself did not answer) is not asked.
+    let queue = {
         match v.snap.queues.get(&p.name) {
             Some(Ok(jobs)) => {
                 let mut sorted: Vec<&QJob> = jobs.iter().collect();
@@ -2212,6 +2729,7 @@ fn printer_json(v: &PrinterView, a: &StatusArgs, keys: &mut Keys, svc: &Services
                 obj! { "state" => "read", "jobs" => J::Arr(kept), "jobs_total" => total.max(u64::from(p.jobs)), "more" => cut || u64::from(p.jobs) > total, "stuck" => stuck }
             }
             Some(Err(_)) => obj! { "state" => if code_of(v.snap, &p.name).1 == Some(ERROR_ACCESS_DENIED) { "needs_admin" } else { "failed" } },
+            None if p.connection => obj! { "state" => "not_asked", "why" => "server_connection" },
             None => obj! { "state" => "not_asked" },
         }
     };
@@ -2380,7 +2898,7 @@ fn status_cmd(a: &StatusArgs, svc: &Services) -> Outcome<J> {
                     s.push_str(&format!(", {n_no_address} with no address"));
                 }
                 if n_not > 0 {
-                    s.push_str(&format!(", {n_not} not asked (not on this PC's own network)"));
+                    s.push_str(&format!(", {n_not} not asked (a special or broadcast address)"));
                 }
             } else {
                 s.push_str("; no printer asked (--no-probe)");
@@ -2422,7 +2940,7 @@ fn probe_withheld(private: bool) -> J {
 fn probe_cmd(address: IpAddr, given: &str, private: bool, svc: &Services) -> Outcome<J> {
     let t0 = Instant::now();
     let adapters = svc.pc.adapters().ok();
-    let network = match judge(address, adapters.as_deref()) {
+    let network = match judge(address, adapters.as_deref(), true) {
         Ok(n) => n,
         Err(why) => return Outcome::fail(not_asked_failure(why, given)),
     };
@@ -2444,6 +2962,13 @@ fn probe_cmd(address: IpAddr, given: &str, private: bool, svc: &Services) -> Out
             let mut keys = Keys::default();
             let mut rest: Vec<(String, J)> = vec![("address".into(), J::from(show.ip(ip))), ("network".into(), J::from(network))];
             rest.extend(answers_pairs(&a, show, &mut keys, None));
+            // The driver the window's Add by IP preselects for the model the device names
+            // (`drivers::pick` over the installed list), as drivers lists it.
+            let pick = a.model().and_then(|m| {
+                let installed = svc.pc.drivers();
+                crate::drivers::pick(&m, &installed).and_then(|i| installed.get(i).map(|d| said(d, DRIVER_CAP)))
+            });
+            rest.push(("driver_pick".into(), J::from(pick)));
             rest.push(("took_ms".into(), J::from(t0.elapsed().as_millis() as u64)));
             rest.push(("withheld".into(), probe_withheld(private)));
             let open: Vec<String> = a.ports.iter().filter(|p| p.1 == PortState::Open).map(|p| p.0.to_string()).collect();
@@ -2467,6 +2992,31 @@ fn probe_cmd(address: IpAddr, given: &str, private: bool, svc: &Services) -> Out
             let r = J::result("The device did not finish answering in time; nothing more is known.", vec![("address", J::from(show.ip(ip))), ("network", J::from(network)), ("took_ms", J::from(t0.elapsed().as_millis() as u64)), ("withheld", probe_withheld(private))]);
             Outcome { result: Some(r), error: Some(Failure::new("partial", "The device did not finish answering within the probe's time.").with_state("deadline")) }
         }
+    }
+}
+
+// ---------- drivers ----------
+
+/// The installed printer drivers, as the window's Add by IP dialog lists them
+/// (`drivers::sys::installed`): names cleaned of invisible characters and cut, in Windows' order.
+fn drivers_cmd(limit: usize, svc: &Services) -> Outcome<J> {
+    let all: Vec<J> = svc.pc.drivers().iter().map(|d| J::Str(said(d, DRIVER_CAP))).collect();
+    let n = all.len();
+    let (kept, total, more) = core::cap_list(all, limit);
+    let summary = if n == 0 { "Windows lists no printer driver.".to_string() } else { format!("{} installed.", crate::text::count(n, "printer driver", "printer drivers")) };
+    Outcome::ok(J::result(summary, vec![("drivers", J::Arr(kept)), ("drivers_total", J::from(total)), ("more", J::from(more))]))
+}
+
+/// The installed driver a `--driver` names: exactly as Windows has it, or as drivers shows it
+/// (cleaned and cut) when that picks one name only. None: no such driver.
+fn driver_named(given: &str, installed: &[String]) -> Option<String> {
+    if let Some(d) = installed.iter().find(|d| d.as_str() == given) {
+        return Some(d.clone());
+    }
+    let shown: Vec<&String> = installed.iter().filter(|d| said(d, DRIVER_CAP) == given).collect();
+    match shown.as_slice() {
+        [one] => Some((*one).clone()),
+        _ => None,
     }
 }
 
@@ -2700,13 +3250,22 @@ fn history_cmd(private: bool, limit: usize, svc: &Services) -> Result<J, Failure
     let (state, mut entries) = read_journal(svc);
     entries.sort_by_key(|e| std::cmp::Reverse(e.id));
     let undone: HashSet<u64> = entries.iter().filter(|e| e.state == "done").filter_map(|e| e.undoes).collect();
+    let has_undo = |e: &Entry| e.state == "done" && matches!(e.fix.as_str(), "port-to-tcp" | "port-address" | "port-snmp-off" | "port-snmp-on" | "printer-add") && !undone.contains(&e.id);
+    // Whether undo would take an entry now: the window's own check (`journal::undo`) against one
+    // read of the spooler, made only when some entry has an Undo at all.
+    let snap = entries.iter().any(has_undo).then(|| svc.pc.read()).filter(spooler_up);
     let mut interrupted_total = 0usize;
     let rows: Vec<J> = entries
         .iter()
         .map(|e| {
             let fix = HISTORY_FIXES.iter().find(|f| **f == e.fix && **f != "other").copied().unwrap_or("other");
             let st = ENTRY_STATES.iter().find(|s| **s == e.state && **s != "other").copied().unwrap_or("other");
-            let has_undo = st == "done" && matches!(fix, "port-to-tcp" | "port-address" | "port-snmp-off" | "port-snmp-on" | "printer-add") && !undone.contains(&e.id);
+            let has = has_undo(e);
+            // The window's check, and the elevated-shell rule's: a record of the fix in the
+            // administrator-only store, binding the entry as the journal has it.
+            let check = snap.as_ref().filter(|_| has).map(|s| {
+                undo_check(e, &entries, s).and_then(|u| if record_binds(svc, &fix_record(e.id), entry_digest(e).as_deref()) { Ok(u) } else { Err("VibePrint-cli.exe holds no administrator-side record of this fix (the window's own fixes are undone in the window)".to_string()) })
+            });
             // Pending, and the program that wrote it is gone (or it names none): cut short.
             let interrupted = st == "pending" && e.owner.as_ref().is_none_or(|o| o.gone());
             interrupted_total += usize::from(interrupted);
@@ -2718,7 +3277,9 @@ fn history_cmd(private: bool, limit: usize, svc: &Services) -> Result<J, Failure
                 "state" => st,
                 "interrupted" => interrupted,
                 "undoes" => e.undoes,
-                "has_undo" => has_undo,
+                "has_undo" => has,
+                "can_undo" => check.as_ref().is_some_and(Result::is_ok),
+                "undo_blocked" => check.and_then(Result::err).map(|w| said(&w, DESCR_CAP)),
                 "old" => values_json(&e.old, private),
                 "new" => values_json(&e.new, private),
             }
@@ -2789,8 +3350,7 @@ fn spooler_up(snap: &Snapshot) -> bool {
     snap.spooler.running() || (matches!(snap.spooler, Spooler::Unknown(_)) && matches!(snap.list, List::Printers(_)))
 }
 
-/// A connection to another PC's printer, by its attributes or by its name (`\\server\printer`):
-/// never written to from here.
+/// A connection to another PC's printer, by its attributes or by its name (`\\server\printer`).
 fn is_connection(p: &Printer) -> bool {
     p.connection || p.name.starts_with(&[u16::from(b'\\'), u16::from(b'\\')])
 }
@@ -2831,6 +3391,33 @@ fn code_words(code: u32) -> String {
     core::os_words(&std::io::Error::from_raw_os_error(code as i32))
 }
 
+/// 16 bytes for a request's nonce (the helper's answer must carry it back): this process, the
+/// clock and a counter, through FNV. The answer comes from this process or its own copy, through
+/// a folder held as itself, so it needs to be unique, not secret.
+fn nonce16(svc: &Services) -> [u8; 16] {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, Ordering::SeqCst);
+    let a = fnv(&units_of(&format!("{}-{}-{n}-a", this_pid(), svc.now())));
+    let b = fnv(&units_of(&format!("{}-{}-{n}-b", this_pid(), svc.now())));
+    let mut out = [0u8; 16];
+    for (k, pair) in format!("{a}{b}").as_bytes().chunks(2).take(16).enumerate() {
+        out[k] = u8::from_str_radix(std::str::from_utf8(pair).unwrap_or("00"), 16).unwrap_or(0);
+    }
+    out
+}
+
+fn to_hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Lower-case hex back to bytes (at most `max` bytes); None for anything else.
+fn from_hex(s: &str, max: usize) -> Option<Vec<u8>> {
+    if !s.len().is_multiple_of(2) || s.len() / 2 > max || !s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+        return None;
+    }
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()
+}
+
 // ---------- the writers: the journal (F17, F22) ----------
 
 fn journal_path(svc: &Services) -> PathBuf {
@@ -2844,6 +3431,17 @@ fn journal_failure(r: crate::store_lock::Refused<()>) -> Failure {
         R::Busy => Failure::new("busy", "The journal of fixes is being written by another VibePrint program right now, so nothing was changed.").with_state("journal_busy"),
         R::Damaged => Failure::refused("The journal of fixes is damaged (VibePrint's window keeps it aside on its next fix), so nothing was changed.", "journal_damaged"),
         r => Failure::new("io", "The journal of fixes could not be written, so nothing was changed.").with_state("journal_unavailable").with_detail(r.word()),
+    }
+}
+
+/// The journal as a writer needs it before a change: this PC's entries, or the refusal (a
+/// damaged or unreadable journal refuses the change; a missing one is empty).
+fn journal_for_change(svc: &Services) -> Result<Vec<Entry>, Failure> {
+    let (state, entries) = read_journal(svc);
+    match state {
+        "read" | "missing" => Ok(entries),
+        "damaged" | "too_big" => Err(journal_failure(crate::store_lock::Refused::Damaged)),
+        s => Err(Failure::new("io", "The journal of fixes could not be read, so nothing was changed.").with_state("journal_unavailable").with_detail(s)),
     }
 }
 
@@ -2868,20 +3466,24 @@ fn journal_outcome(svc: &Services, e: Entry) -> bool {
     .is_ok()
 }
 
-/// The pending entries the command line settles: its own three kinds.
-const SETTLED_FIXES: &[&str] = &["printer-online", "jobs-delete", "test-page"];
+/// The pending entries the command line settles: its own unelevated kinds, and the window's
+/// administrator fixes (which the command line now makes too).
+const SETTLED_FIXES: &[&str] = &["printer-online", "jobs-delete", "test-page", "queue-clear", "spooler-restart", "port-to-tcp", "port-set", "port-address", "port-snmp-off", "port-snmp-on", "printer-add", "printer-delete"];
 
 /// This PC's pending entries of `SETTLED_FIXES` whose writer is gone (a command killed between
 /// its pending entry and its outcome, F22), settled by what `snap` shows now, in one
 /// `update_locked`, and only while the journal read there still holds each pending with its
-/// writer gone (`Journal::settle_orphan`). Best effort: a journal that cannot be read or written
-/// now is left for the next writer. The ids settled.
+/// writer gone (`Journal::settle_orphan`). An administrator fix is not settled while a background
+/// copy runs (it may be that fix's step, still at work). Best effort: a journal that cannot be read
+/// or written now is left for the next writer. The ids settled.
 fn settle_interrupted(svc: &Services, snap: &Snapshot) -> Vec<u64> {
     let (state, entries) = read_journal(svc);
     if state != "read" {
         return Vec::new();
     }
-    let orphans: Vec<&Entry> = entries.iter().filter(|e| e.state == "pending" && SETTLED_FIXES.contains(&e.fix.as_str()) && e.owner.as_ref().is_none_or(|o| o.gone())).collect();
+    let copies = !cli_runs::live_ids(&svc.runs_config()).is_empty();
+    let unelevated = |f: &str| matches!(f, "printer-online" | "jobs-delete" | "test-page");
+    let orphans: Vec<&Entry> = entries.iter().filter(|e| e.state == "pending" && SETTLED_FIXES.contains(&e.fix.as_str()) && (unelevated(&e.fix) || !copies) && e.owner.as_ref().is_none_or(|o| o.gone())).collect();
     if orphans.is_empty() {
         return Vec::new();
     }
@@ -2904,9 +3506,10 @@ fn settle_interrupted(svc: &Services, snap: &Snapshot) -> Vec<u64> {
 /// printer is no longer set to use offline, failed when it still is; jobs-delete failed when every
 /// planned job is still in the queue, else unknown (a job gone may have printed: PRINTW-N-4), its
 /// planned count taken out of `new` so the window's History never says it deleted them; a test
-/// page done when the page is in the queue; anything Windows cannot tell now unknown. An entry
-/// with no owner (one the window wrote, or an older build) is settled unknown with neutral words:
-/// the window itself would not say more.
+/// page done when the page is in the queue; a spooler restart done when the spooler runs; any
+/// other administrator fix unknown (whether its step went through cannot be told from one read);
+/// anything Windows cannot tell now unknown. An entry with no owner (one the window wrote, or an
+/// older build) is settled unknown with neutral words: the window itself would not say more.
 fn settle_one(e: &Entry, snap: &Snapshot, me: &Me) -> Entry {
     let printer = match &snap.list {
         List::Printers(v) if spooler_up(snap) => v.iter().find(|p| p.name_string() == e.printer),
@@ -2944,18 +3547,490 @@ fn settle_one(e: &Entry, snap: &Snapshot, me: &Me) -> Entry {
                 None => ("unknown", "the queue could not be read, so what happened is not known.".to_string()),
             }
         }
-        _ => match queue {
+        "test-page" => match queue {
             Some(q) if q.iter().any(|j| j.document == PAGE_DOCUMENT && !me.user.is_empty() && j.owner.eq_ignore_ascii_case(&me.user) && j.submitted >= e.at - 5) => ("done", "the page is in the printer's queue.".to_string()),
             _ => ("unknown", "whether the page reached the spooler is not known.".to_string()),
         },
+        "spooler-restart" if snap.spooler.running() => ("done", "the Print Spooler is running.".to_string()),
+        _ => ("unknown", "whether its step went through is not known; look at the printer again.".to_string()),
     };
     Entry { state: state.into(), note: crate::text::clean_max(&format!("Settled after the command that made it was stopped: {words}"), 300), new, owner: None, ..e.clone() }
+}
+
+/// Where the window's own run (`fixes::run`) writes its journal entries when the command line runs
+/// it: the window's journal under the lock shared with the window (`store_lock::update_locked`),
+/// never through a store. The pending entry is on disk before the step (one `update_locked`), or
+/// the step is not taken; its id is chosen there from the file as it is then. A plan's id and
+/// digest go into the entry's `old` (`plan`, `plan_digest`), so the plan counts as applied
+/// whatever happens after.
+struct CliSink<'a> {
+    svc: &'a Services,
+    plan: Option<(String, String)>,
+    /// The pending entry's id, once written.
+    entry: std::sync::Mutex<Option<u64>>,
+    /// That entry's last state as written (its outcome).
+    state: std::sync::Mutex<Option<String>>,
+    /// That entry as this sink last wrote it (PRINTP-N-2: what the fix's record binds, never a
+    /// read of the journal after).
+    outcome: std::sync::Mutex<Option<Entry>>,
+    /// Why the pending entry was not written.
+    refused: std::sync::Mutex<Option<crate::store_lock::Refused<()>>>,
+    /// Every outcome write went through.
+    written: AtomicBool,
+}
+
+impl<'a> CliSink<'a> {
+    fn new(svc: &'a Services, plan: Option<(String, String)>) -> CliSink<'a> {
+        CliSink { svc, plan, entry: std::sync::Mutex::new(None), state: std::sync::Mutex::new(None), outcome: std::sync::Mutex::new(None), refused: std::sync::Mutex::new(None), written: AtomicBool::new(true) }
+    }
+
+    fn mark(&self, e: &mut Entry) {
+        if let Some((id, digest)) = &self.plan {
+            e.old.insert("plan".into(), id.clone());
+            e.old.insert("plan_digest".into(), digest.clone());
+        }
+    }
+}
+
+fn lock_of<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl crate::fixes::Sink for CliSink<'_> {
+    fn first(&self, machine: &str, mut e: Entry, id_floor: u64) -> Result<u64, String> {
+        self.mark(&mut e);
+        let machine = machine.to_string();
+        match crate::store_lock::update_locked::<Journal, u64, ()>(&journal_path(self.svc), crate::store_lock::COMPANION_WAIT, JOURNAL_CAP, |j| Ok(j.add(&machine, e, id_floor))) {
+            Ok(id) => {
+                *lock_of(&self.entry) = Some(id);
+                Ok(id)
+            }
+            Err(r) => {
+                let words = r.word().to_string();
+                *lock_of(&self.refused) = Some(r);
+                Err(words)
+            }
+        }
+    }
+
+    fn put(&self, machine: &str, mut e: Entry) {
+        if *lock_of(&self.entry) == Some(e.id) {
+            self.mark(&mut e);
+            *lock_of(&self.state) = Some(e.state.clone());
+            *lock_of(&self.outcome) = Some(Entry { owner: None, ..e.clone() });
+        }
+        let machine = machine.to_string();
+        let ok = crate::store_lock::update_locked::<Journal, (), ()>(&journal_path(self.svc), crate::store_lock::COMPANION_WAIT, JOURNAL_CAP, |j| {
+            j.put(&machine, e);
+            Ok(())
+        })
+        .is_ok();
+        if !ok {
+            self.written.store(false, Ordering::SeqCst);
+        }
+    }
+
+    fn take_garbled(&self) -> bool {
+        false
+    }
+
+    fn load(&self) -> Journal {
+        Journal::default()
+    }
+}
+
+// ---------- the writers: the window's own run, with the helper's jobs in this process ----------
+
+/// The window's `System` as the command line has it, over `Pc`: reads, the two unelevated calls
+/// and the test page are `Pc`'s; an administrator step (`job`) is the helper's own job function
+/// in this process (`in_process`), or for the two jobs that stop the Print Spooler in the
+/// background copy (`background`), and only when this process's token is elevated. Never the
+/// helper's exe, never a prompt.
+struct Cli<'a> {
+    svc: &'a Services,
+    /// The background copy's run id, when a step went there.
+    background: std::sync::Mutex<Option<String>>,
+}
+
+impl crate::controller::System for Cli<'_> {
+    fn read(&self) -> Snapshot {
+        self.svc.pc.read()
+    }
+    fn net(&self) -> Arc<dyn Net> {
+        self.svc.pc.net()
+    }
+    fn delete_job(&self, printer: &[u16], id: u32) -> Result<(), u32> {
+        self.svc.pc.delete_job(printer, id)
+    }
+    fn set_online(&self, printer: &[u16]) -> Result<(), u32> {
+        self.svc.pc.set_online(printer)
+    }
+    fn job(&self, job: Job, p: &Params, _hwnd: isize, _stop: &AtomicBool) -> crate::helper::Outcome {
+        if !self.svc.admin() {
+            return crate::helper::Outcome::Failed("administrator rights are needed, and this shell is not elevated".into());
+        }
+        if spooler_job(job) { self.background(job, p) } else { in_process(self.svc, job, p) }
+    }
+    fn test_page(&self, printer: &[u16], lines: &[String]) -> Result<(), String> {
+        self.svc.pc.test_page(printer, lines).map(|_| ())
+    }
+    fn drivers(&self) -> Vec<String> {
+        self.svc.pc.drivers()
+    }
+    fn computer_name(&self) -> String {
+        self.svc.pc.me().computer
+    }
+}
+
+/// The helper's answer, decoded as the window decodes its pipe (`helper::Decoder`, strict, then
+/// `helper::Collect`, the Hello's pid held to `pid`); anything not in shape fails.
+fn decode_answer(nonce: [u8; 16], pid: u32, bytes: &[u8]) -> crate::helper::Outcome {
+    let mut c = crate::helper::Collect::new(pid);
+    match crate::helper::Decoder::new(nonce).push(bytes) {
+        Ok(msgs) => {
+            for m in msgs {
+                if !c.take(m) {
+                    return c.outcome.take().unwrap_or(crate::helper::Outcome::Gone);
+                }
+            }
+            crate::helper::Outcome::Gone
+        }
+        Err(e) => crate::helper::Outcome::Failed(e),
+    }
+}
+
+/// One administrator step in this process: the request the window would send, through the
+/// helper's own request check (`helper::parse_request`), the helper's own work over the spooler
+/// (`Pc::admin_work`) with the parameters as the helper parsed them, its answer decoded as the
+/// window decodes the pipe. Within the helper's own hard limit (past it: `Gone`, the outcome not
+/// known; the work goes on to its own end).
+fn in_process(svc: &Services, job: Job, p: &Params) -> crate::helper::Outcome {
+    let nonce = nonce16(svc);
+    let Some((n, parsed)) = crate::helper::parse_request(&crate::helper::request(job, &nonce, p)[5..], job) else {
+        return crate::helper::Outcome::Failed("the helper would refuse that request, so it was not taken".into());
+    };
+    let pid = this_pid();
+    let (tx, rx) = channel();
+    let pc = svc.pc.clone();
+    let _ = std::thread::Builder::new().spawn(move || {
+        let _ = tx.send(pc.admin_work(job, &n, &parsed));
+    });
+    match rx.recv_timeout(job.hard_limit()) {
+        Ok(frames) => decode_answer(nonce, pid, &[crate::helper::hello(pid), frames].concat()),
+        Err(_) => crate::helper::Outcome::Gone,
+    }
+}
+
+/// A background run's file at most (a request, or the helper's answer at its cap, in hex).
+const RUN_FILE_CAP: u64 = 256 * 1024;
+
+/// A background run's document: the envelope of `_detached`.
+fn run_doc(svc: &Services, result: &J, error: Option<&Failure>) -> String {
+    core::render(&APP, svc.elevated, Some(CHILD), Some(result), error)
+}
+
+/// The local time now as `YYYYMMDD-HHMMSS` (a run id's start).
+fn stamp(svc: &Services) -> String {
+    let now = svc.now();
+    let off = (svc.offset)(now.div_euclid(1000)).unwrap_or(0);
+    let local = now.div_euclid(1000) + i64::from(off) * 60;
+    let (y, m, d) = core::civil_from_days(local.div_euclid(86_400));
+    let s = local.rem_euclid(86_400);
+    format!("{y:04}{m:02}{d:02}-{:02}{:02}{:02}", s / 3600, s / 60 % 60, s % 60)
+}
+
+impl Cli<'_> {
+    /// A step that stops the Print Spooler, in a detached copy of this exe (`cli_runs::start`):
+    /// the run file `start` prepares carries the request in (the bytes the helper's pipe would
+    /// carry), the copy answers with the helper's frames in the same file, and this command waits
+    /// for it (the helper's own hard limit and a margin) and decodes them as the window decodes the
+    /// pipe, the Hello held to the copy's own pid. Killed or timed out meanwhile, the copy goes on
+    /// and finishes the step (the spooler started again), and journals nothing itself: this
+    /// command's pending entry is settled by the next writer once no copy runs.
+    fn background(&self, job: Job, p: &Params) -> crate::helper::Outcome {
+        let svc = self.svc;
+        let cfg = svc.runs_config();
+        let host = RunHost { svc };
+        let nonce = nonce16(svc);
+        let req = crate::helper::request(job, &nonce, p);
+        if crate::helper::parse_request(&req[5..], job).is_none() {
+            return crate::helper::Outcome::Failed("the helper would refuse that request, so it was not taken".into());
+        }
+        let hex = to_hex(&req);
+        let first = |id: &str, _: &std::path::Path| {
+            let run = obj! { "id" => id, "pid" => J::Null, "pid_started" => J::Null };
+            run_doc(svc, &J::result("A background step of VibePrint waits to begin.", vec![("state", J::from("waiting")), ("run", run), ("job", J::from(job.name())), ("request", J::from(hex.as_str()))]), None).into_bytes()
+        };
+        // The request's SHA-256 goes on the copy's own command line (from this process, never from
+        // a file): the copy carries out only the request that matches it, whatever the run file in
+        // the account's data folder says by then (the elevated-shell rule).
+        let Some(sha) = crate::trust::sha256_bytes(&req) else { return crate::helper::Outcome::Failed("Windows' SHA-256 is not available, so the background step was not started".into()) };
+        let args = |_: &str, _: &std::path::Path| vec![OsString::from("job"), OsString::from(job.name()), OsString::from(sha.as_str())];
+        let started = match cli_runs::start(&cfg, &host, cli_runs::Detach { place: None, stamp: stamp(svc), first: &first, args: &args }) {
+            Ok(s) => s,
+            Err(f) => return crate::helper::Outcome::Failed(format!("the background copy did not start ({})", f.state.unwrap_or(f.code))),
+        };
+        *lock_of(&self.background) = Some(started.id.clone());
+        let limit = job.hard_limit() + Duration::from_secs(30);
+        let t0 = Instant::now();
+        loop {
+            if cli_runs::final_state(&cfg, &started.id).is_some() {
+                break;
+            }
+            if !cli_runs::held(&cfg, &started.id) {
+                // Gone without its final state: one more look (it may have just finished).
+                if cli_runs::final_state(&cfg, &started.id).is_none() {
+                    return crate::helper::Outcome::Gone;
+                }
+                break;
+            }
+            if t0.elapsed() >= limit {
+                return crate::helper::Outcome::Gone;
+            }
+            (svc.pause)(cli_runs::POLL_MS);
+        }
+        let Ok(rf) = cli_runs::read_run(&cfg, &host, &cli_runs::json(&cfg, &started.id)) else { return crate::helper::Outcome::Gone };
+        if rf.id.as_deref() != Some(started.id.as_str()) {
+            return crate::helper::Outcome::Gone;
+        }
+        let Some(answer) = rf.doc.pointer("/result/answer").and_then(serde_json::Value::as_str) else { return crate::helper::Outcome::Gone };
+        match from_hex(answer, ANSWER_MAX) {
+            Some(bytes) => self.settle_live(job, p, decode_answer(nonce, started.pid, &bytes)),
+            None => crate::helper::Outcome::Failed("the background copy's answer is not in shape".into()),
+        }
+    }
+
+    /// PRINTP-N-3: the copy's answer comes back through a file any program of the account could
+    /// rewrite, so a "done" is not taken on its word: it is held to what Windows shows now, as a
+    /// killed run is settled. A restart is done only while the Print Spooler runs; a purge's jobs
+    /// left are the queue's live count (the answer's other words stay as detail).
+    fn settle_live(&self, job: Job, p: &Params, out: crate::helper::Outcome) -> crate::helper::Outcome {
+        let crate::helper::Outcome::Done(mut res) = out else { return out };
+        let snap = self.svc.pc.read();
+        match job {
+            Job::SpoolerRestart if !snap.spooler.running() => crate::helper::Outcome::Failed("the background copy said it was done, but the Print Spooler is not running now".into()),
+            Job::QueueClear => {
+                res.remaining = p.printer.as_ref().and_then(|n| snap.queues.get(n)).and_then(|q| q.as_ref().ok()).map(|q| q.len() as u32);
+                crate::helper::Outcome::Done(res)
+            }
+            _ => crate::helper::Outcome::Done(res),
+        }
+    }
+}
+
+/// The helper's answer at most, as frames (its result's cap and the frames around it).
+const ANSWER_MAX: usize = crate::helper::MAX_RESULT_JSON + 64;
+
+/// What the shared run machinery needs from VibePrint: its error type, its path rule and reader,
+/// its waits and its copy.
+struct RunHost<'a> {
+    svc: &'a Services,
+}
+
+impl cli_runs::Host for RunHost<'_> {
+    type Err = Failure;
+    fn refuse(&self, r: cli_runs::Refusal) -> Failure {
+        from_refusal(r)
+    }
+    fn read(&self, path: &std::path::Path, cap: u64, _what: &'static str) -> Result<Vec<u8>, Failure> {
+        let c = run_file_place(path, self.svc)?;
+        guard::read_capped(&c, cap).map_err(|r| Failure::refused("The run file is not a regular file VibePrint wrote.", "not_run_file").with_detail(r.word()))
+    }
+    fn check_output(&self, path: &std::path::Path) -> Result<(), Failure> {
+        run_file_place(path, self.svc).map(|_| ())
+    }
+    fn pause(&self, ms: u64) {
+        (self.svc.pause)(ms)
+    }
+    fn spawn(&self, args: &[OsString], dir: &std::path::Path) -> Result<cli_runs::Process, String> {
+        (self.svc.spawn)(args, dir)
+    }
+    fn alive(&self, pid: u32, started: Option<i64>) -> bool {
+        (self.svc.alive)(pid, started)
+    }
+}
+
+/// A run file's place: only `<runs>\<id>.json` in VibePrint's own runs folder (VibePrint takes no
+/// `--out` place for a background run), through the path rule.
+fn run_file_place(path: &std::path::Path, svc: &Services) -> Result<Checked, Failure> {
+    let not_ours = || Failure::refused("That is not a run file of VibePrint's own.", "not_run_file").with_path(path);
+    let own = path.parent().is_some_and(|d| d == svc.runs()) && path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".json")).is_some_and(cli_runs::is_id);
+    if !own {
+        return Err(not_ours());
+    }
+    guard::check_path(path, &svc.cwd, svc).map_err(|_| not_ours())
+}
+
+/// The run machinery's refusal, in core's shape (its state word one VibePrint declares).
+fn from_refusal(r: cli_runs::Refusal) -> Failure {
+    let mut f = Failure::new(r.code, r.message);
+    if let Some(p) = &r.path {
+        f = f.with_path(p);
+    }
+    f.state = r.state.as_deref().and_then(|s| core::declared_state(&APP, s));
+    f.detail = r.detail;
+    f.items = r.items.into_iter().map(J::from).collect();
+    f.value = r.value;
+    f
+}
+
+/// A background run's last saved result, once its copy has taken its file over: the panic's mark
+/// (`mark_failed`) writes it again with state failed.
+static LIVE_RUN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// The runs folder, for `refused_copy` (core's hooks get no services): set once before `run`
+/// prints anything. Unset in the tests' `execute`.
+static RUNS_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Core's panic hook, last (`App.on_panic`): a background copy's run file marked failed
+/// (`cli_runs::panic_mark`), so the apply waiting for it hears of it. Never waits for a lock.
+fn mark_failed(_at: Option<&str>) {
+    let last = match LIVE_RUN.try_lock() {
+        Ok(g) => g.clone(),
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner().clone(),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    };
+    if let Some(doc) = last {
+        cli_runs::panic_mark(doc.as_bytes());
+    }
+}
+
+/// Core refused the background copy's line before its body ran (`App.on_refused`): the apply
+/// waiting for it hears of it (`cli_runs::refuse_start`) instead of waiting in vain.
+fn refused_copy(args: &[OsString], f: &Failure, _doc: &str) {
+    let Some(id) = args.get(1).and_then(|a| a.to_str()).filter(|a| cli_runs::is_id(a)) else { return };
+    let Some(dir) = RUNS_DIR.get().cloned() else { return };
+    let mut r = cli_runs::Refusal::new(f.code, "The background run did not begin.");
+    if let Some(s) = f.state {
+        r = r.state(s);
+    }
+    cli_runs::refuse_start(&cli_runs::Config::new(APP_NAME, dir, CHILD), id, &r);
+}
+
+/// The background copy: `_detached <id> <file> job <job>`. Its own check first (the token is
+/// elevated: else it refuses, and `start` answers that), then it takes over only the file `start`
+/// prepared (`cli_runs::take_over`: a slot, the run's lock), reads the request from that file, puts
+/// it through the helper's own request check, does the helper's own work over the spooler
+/// (`Pc::admin_work`) and writes the helper's frames (its Hello with this copy's pid first) into
+/// its run file. It journals nothing: the apply that started it does.
+fn detached_copy(id: String, file: PathBuf, job: Job, digest: &str, svc: &Services) -> Outcome<J> {
+    let cfg = svc.runs_config();
+    let host = RunHost { svc };
+    if !svc.admin() {
+        let f = Failure::refused("The background step needs a shell that is already elevated, so it did not begin.", "needs_admin");
+        cli_runs::refuse_start(&cfg, &id, &cli_runs::Refusal::new("refused", "The background run did not begin.").state("needs_admin"));
+        return Outcome::fail(f);
+    }
+    let c = cli_runs::Child { id: id.clone(), file: file.clone(), command: "job".into(), rest: vec![OsString::from(job.name())] };
+    let taken = match cli_runs::take_over(&cfg, &host, &c, false) {
+        Ok(t) => t,
+        Err(f) => return Outcome::fail(f),
+    };
+    let pid = this_pid();
+    let run = obj! { "id" => id.as_str(), "pid" => pid, "pid_started" => cli_runs::own_start() };
+    let request = cli_runs::read_run(&cfg, &host, &file).ok().and_then(|r| r.doc.pointer("/result/request").and_then(serde_json::Value::as_str).and_then(|h| from_hex(h, crate::helper::MAX_REQUEST + 5)));
+    // Only the request whose SHA-256 the starting apply put on this copy's command line.
+    let parsed = request.as_ref().filter(|b| b.len() > 5 && crate::trust::sha256_bytes(b).as_deref() == Some(digest)).and_then(|b| crate::helper::parse_request(&b[5..], job));
+    let doc = |state: &str, summary: &str, answer: Option<String>| J::result(summary, vec![("state", J::from(state)), ("run", run.clone()), ("job", J::from(job.name())), ("answer", J::from(answer))]);
+    let (state, result, error) = match parsed {
+        Some((nonce, params)) => {
+            let running = doc("running", "A background step of VibePrint runs.", None);
+            let saved = run_doc(svc, &running, None);
+            *lock_of(&LIVE_RUN) = Some(run_doc(svc, &doc("failed", "The background step failed.", None), Some(&Failure::new("internal", INTERNAL))));
+            let _ = cli_runs::save(&file, saved.as_bytes());
+            let frames = [crate::helper::hello(pid), svc.pc.admin_work(job, &nonce, &params)].concat();
+            (cli_runs::RunState::Done, doc("done", "The background step ended; the apply that started it reads its answer.", Some(to_hex(&frames))), None)
+        }
+        None => (cli_runs::RunState::Failed, doc("failed", "The background step's request is not one the helper takes.", None), Some(Failure::refused("The background step's request is not one the helper takes, so nothing was done.", "not_run_file"))),
+    };
+    let _ = cli_runs::save(&file, run_doc(svc, &result, error.as_ref()).as_bytes());
+    cli_runs::finish(&cfg, &id, state);
+    *lock_of(&LIVE_RUN) = None;
+    drop(taken);
+    Outcome { result: Some(result), error }
+}
+
+/// What the window's own run came to, with the command line's sink.
+struct Ran {
+    /// The window's words for what is now true, or why it was not done.
+    words: String,
+    /// The journal entry it wrote (None: it stopped before, as the window's run does when what it
+    /// was planned on changed).
+    entry: Option<u64>,
+    /// That entry's outcome (`done`, `failed`, `refused`, `declined`, `unknown`), or `changed`.
+    state: String,
+    written: bool,
+    background: Option<String>,
+    /// The outcome entry as the sink wrote it.
+    outcome: Option<Entry>,
+}
+
+/// The window's own fix (`fixes::run`: read again, refuse what changed, journal pending, the step,
+/// journal the outcome, read again) with the command line's `System` and journal sink.
+#[allow(clippy::too_many_arguments)]
+fn run_fix(svc: &Services, entries: Vec<Entry>, kind: &FixKind, printer: Option<&[u16]>, port: &str, old_address: &str, device: &std::collections::BTreeMap<String, String>, sink: &CliSink) -> Result<Ran, Failure> {
+    let cli = Cli { svc, background: std::sync::Mutex::new(None) };
+    let now = svc.now() / 1000;
+    let me = svc.pc.me();
+    let when = crate::host::date_time(now, i64::from((svc.offset)(now).unwrap_or(0)) * 60);
+    let never = AtomicBool::new(false);
+    let plan0 = crate::fixes::Plan0 { kind, printer, port, old_address, device };
+    let (outcome, _, _, _) = crate::fixes::run(&crate::fixes::Run { sys: &cli, plan: &plan0, hwnd: 0, stop: &never, journal: Some(sink), machine: &svc.machine, entries: &entries, now, pc: &me.computer, when: &when, shown_silent: false });
+    if let Some(r) = lock_of(&sink.refused).take() {
+        return Err(journal_failure(r));
+    }
+    let words = match outcome {
+        FixOutcome::Done(w) | FixOutcome::NotDone(w) | FixOutcome::Unknown(w) => w,
+    };
+    let entry = *lock_of(&sink.entry);
+    let state = if entry.is_some() { lock_of(&sink.state).clone().unwrap_or_else(|| "pending".into()) } else { "changed".into() };
+    let background = lock_of(&cli.background).clone();
+    let outcome = lock_of(&sink.outcome).clone();
+    Ok(Ran { words, entry, state, written: sink.written.load(Ordering::SeqCst), background, outcome })
+}
+
+/// The error that goes with a run's outcome (None: done and journaled).
+fn ran_error(r: &Ran) -> Option<Failure> {
+    match r.state.as_str() {
+        "done" if r.written => None,
+        "done" => Some(Failure::new("partial", "The fix was done, but its outcome could not be written to the journal: the entry stays pending until the next plan, apply, undo or test-page settles it.").with_state("journal_unavailable")),
+        "changed" => Some(Failure::new("changed", "Windows is not what the plan saw any more, so nothing was changed; note says what.").with_state("nothing_changed")),
+        "refused" => Some(Failure::refused("The helper's own check refused the step against a fresh read of the spooler; note says why.", "helper_refused")),
+        "unknown" | "pending" => Some(Failure::new("partial", "The step did not finish within its time, so whether it went through is not known; the journal says unknown.").with_state("outcome_unknown")),
+        _ => Some(Failure::new("io", "The fix did not go through; note says why.")),
+    }
+}
+
+/// A run's state as an apply's or an undo's (`APPLY_STATES`).
+fn ran_state(r: &Ran) -> &'static str {
+    match r.state.as_str() {
+        "done" => "done",
+        "changed" => "changed",
+        "refused" => "refused",
+        "unknown" | "pending" => "unknown",
+        _ => "failed",
+    }
+}
+
+/// Whether `e` can be undone now: the window's own check (`journal::undo`), against `snap` as the
+/// window's `undo_of` makes it against its newest read. How, or why not in the window's words (an
+/// SNMP community is never in them: F9).
+fn undo_check(e: &Entry, all: &[Entry], snap: &Snapshot) -> Result<crate::journal::Undo, String> {
+    let printers: Vec<&Printer> = match &snap.list {
+        List::Printers(v) => v.iter().collect(),
+        _ => Vec::new(),
+    };
+    let port_of = |name: &str| printers.iter().find(|p| p.name_string() == name).map(|p| p.first_port().to_string());
+    let tcp_of = |port: &str| snap.ports.iter().find(|p| p.name.eq_ignore_ascii_case(port)).and_then(|p| p.tcp.as_ref()).map(|t| (t.target().to_string(), t.snmp, t.community.clone()));
+    let exists = |port: &str| snap.ports.iter().any(|p| p.name.eq_ignore_ascii_case(port)) || port.to_ascii_uppercase().starts_with("WSD-");
+    crate::journal::undo(e, all, &crate::journal::Now { port_of: &port_of, tcp_of: &tcp_of, port_exists: &exists }).map_err(|w| if w.contains("community") { "its SNMP community is not one VibePrint can set (1 to 32 plain characters)".to_string() } else { w })
 }
 
 // ---------- the writers: plan files (F19) ----------
 
 /// A saved plan, `<local_data>\plans\<id>.json`: what `apply` may do and what it was planned on.
-/// `apply` trusts none of it: it re-reads Windows and judges every row again.
+/// `apply` trusts none of it: it re-reads Windows and judges every row again (the administrator
+/// fixes through the window's own run, which re-checks what its plan names).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 struct PlanFile {
@@ -2965,7 +4040,7 @@ struct PlanFile {
     fix: String,
     /// When it was made, ms since 1970 (the time in its id).
     made_ms: i64,
-    /// The printer, exactly as Windows listed it.
+    /// The printer, exactly as Windows listed it (empty for restart-spooler and add).
     printer: Vec<u16>,
     /// The printer's port(s) and attributes at plan time.
     port: String,
@@ -2974,6 +4049,20 @@ struct PlanFile {
     me: Me,
     /// clear-my-jobs: each job as the plan saw it.
     jobs: Vec<BoundJob>,
+    /// switch-tcp, point-at, add: the address, and the new port's protocol (lpr or raw) and SNMP
+    /// check (switch-tcp, add).
+    address: String,
+    lpr: bool,
+    snmp: bool,
+    /// add: the new printer's name and its driver, exactly as Windows has it.
+    new_name: Vec<u16>,
+    driver: String,
+    /// point-at: the port's address at plan time (the window's run refuses when it changed).
+    old_address: String,
+    /// switch-tcp, point-at, add: the identity of the device that answered at the address
+    /// (`fixes::Plan0::device`: mac, model, uuid, serial), recorded with the fix as the window
+    /// records it.
+    device: std::collections::BTreeMap<String, String>,
     /// `plan_digest` of everything above (PRINTW-N-6): a file edited by hand no longer matches it.
     /// A check against accidents and casual edits, not a signature.
     digest: String,
@@ -3014,25 +4103,119 @@ fn plan_time(id: &str) -> Option<i64> {
     id.get(..15)?.parse().ok()
 }
 
-/// A plan as this command line writes it: its own id and time, one of the two fixes it applies,
-/// a printer name it could have taken, at most `JOBS_PER_PLAN` jobs, each once (and jobs only for
-/// clear-my-jobs). Anything else is damaged.
+// ---------- the elevated-shell rule: the administrator-only record store ----------
+//
+// Every file in VibePrint's data folder (plans, the journal, run files) can be written by any
+// unelevated program of the account. So nothing an elevated shell does with its rights rests on
+// such a file alone: a plan made in an elevated shell is bound by the SHA-256 of its exact file
+// in `HKLM\SOFTWARE\VibePrint\Companion` (value `plan-<id>`), and an elevated apply requires and
+// consumes that record (`plan_unbound`); an administrator fix the command line did is recorded
+// there by the SHA-256 of its journal entry (value `fix-<entry id>`), and undo requires that
+// record (`no_record`), never the journal's word alone.
+
+/// A plan's record in the store.
+fn plan_record(id: &str) -> String {
+    format!("plan-{id}")
+}
+
+/// An administrator fix's record in the store (by its journal entry's id).
+fn fix_record(id: u64) -> String {
+    format!("fix-{id}")
+}
+
+/// A record's value: the SHA-256 it binds and when it was written (ms since 1970).
+fn bound_value(sha: &str, at_ms: i64) -> String {
+    format!("sha256={sha};at={at_ms}")
+}
+
+/// The SHA-256 a record's value binds.
+fn bound_sha(v: &str) -> Option<&str> {
+    v.split(';').next()?.strip_prefix("sha256=").filter(|s| s.len() == 64)
+}
+
+/// What a fix's record binds of its journal entry: its id, what it was, on which printer, what
+/// it found and what it set (not its state, words or owner, which an undo changes).
+fn entry_digest(e: &Entry) -> Option<String> {
+    let body = serde_json::to_vec(&(e.id, &e.fix, &e.printer, &e.old, &e.new)).ok()?;
+    crate::trust::sha256_bytes(&body)
+}
+
+/// The store kept small (PRINTP-N-4), at each command of a bound shell: `plan-<id>` values whose
+/// plan expired go, and `fix-<id>` values whose journal entry is gone or no longer done (judged
+/// only on a journal that was read); at most `RECORDS_MAX` looked at. Best effort.
+fn prune_records(svc: &Services) {
+    let Ok(names) = svc.pc.record_names() else { return };
+    let (state, entries) = read_journal(svc);
+    let now = svc.now();
+    for n in names.iter().take(RECORDS_MAX) {
+        let stale = if let Some(id) = n.strip_prefix("plan-") {
+            plan_time(id).is_none_or(|made| now - made > PLAN_VALID_MS + 60_000)
+        } else if let Some(id) = n.strip_prefix("fix-") {
+            state == "read" && id.parse::<u64>().ok().is_none_or(|id| !entries.iter().any(|e| e.id == id && e.state == "done"))
+        } else {
+            false
+        };
+        if stale {
+            let _ = svc.pc.record_drop(n);
+        }
+    }
+}
+
+/// Whether the store holds the record `name` and it binds `sha`.
+fn record_binds(svc: &Services, name: &str, sha: Option<&str>) -> bool {
+    match (svc.pc.record_get(name), sha) {
+        (Ok(Some(v)), Some(s)) => bound_sha(&v) == Some(s),
+        _ => false,
+    }
+}
+
+/// The device identity values a plan may hold, at most (`device_of` makes four).
+const DEVICE_KEYS: &[&str] = &["mac", "model", "uuid", "serial"];
+
+/// A plan as this command line writes it: its own id and time, one of the fixes, a printer name it
+/// could have taken where the fix takes one (none where it takes none), at most `JOBS_PER_PLAN`
+/// jobs, each once (and jobs only for clear-my-jobs), an address the helper takes where the fix
+/// uses one, a name and driver for add, the device's identity values only. Anything else is
+/// damaged.
 fn sound_plan(p: &PlanFile, id: &str) -> bool {
     let mut ids: Vec<u32> = p.jobs.iter().map(|j| j.id).collect();
     ids.sort_unstable();
     ids.dedup();
+    let takes_printer = !matches!(p.fix.as_str(), "restart-spooler" | "add");
+    let uses_address = matches!(p.fix.as_str(), "switch-tcp" | "point-at" | "add");
+    let printer_ok = if takes_printer { !p.printer.is_empty() && p.printer.len() <= NAME_UNITS && !p.printer.iter().any(|&u| u < 0x20) } else { p.printer.is_empty() };
+    let address_ok = if uses_address { crate::helper::valid_ipv4(&p.address).is_some() } else { p.address.is_empty() };
+    let add_ok = if p.fix == "add" { crate::helper::valid_new_name(&p.new_name) && !p.driver.is_empty() && p.driver.chars().count() <= DRIVER_CAP } else { p.new_name.is_empty() && p.driver.is_empty() };
+    let device_ok = p.device.len() <= DEVICE_KEYS.len() && p.device.iter().all(|(k, v)| DEVICE_KEYS.contains(&k.as_str()) && v.chars().count() <= 120);
     p.app == APP_NAME
         && p.format == PLAN_FORMAT
         && p.id == id
         && plan_time(id) == Some(p.made_ms)
-        && APPLIED_FIXES.contains(&p.fix.as_str())
-        && !p.printer.is_empty()
-        && p.printer.len() <= NAME_UNITS
-        && !p.printer.iter().any(|&u| u < 0x20)
+        && FIX_NAMES.contains(&p.fix.as_str())
+        && printer_ok
+        && address_ok
+        && add_ok
+        && device_ok
+        && p.old_address.chars().count() <= 260
         && p.jobs.len() <= JOBS_PER_PLAN
-        && (p.fix == "use-online") == p.jobs.is_empty()
+        && (p.fix == "clear-my-jobs" || p.jobs.is_empty())
         && ids.len() == p.jobs.len()
         && p.digest == plan_digest(p)
+}
+
+/// The window's fix a plan of an administrator fix stands for (None for the two unelevated ones).
+fn plan_kind(p: &PlanFile) -> Option<FixKind> {
+    let ip = || crate::helper::valid_ipv4(&p.address);
+    let protocol = if p.lpr { crate::helper::Protocol::Lpr } else { crate::helper::Protocol::Raw };
+    Some(match p.fix.as_str() {
+        "clear-queue" => FixKind::ClearQueue,
+        "restart-spooler" => FixKind::RestartSpooler,
+        "snmp-off" => FixKind::SnmpOff,
+        "switch-tcp" => FixKind::SwitchToTcp { ip: ip()?, protocol, snmp: p.snmp },
+        "point-at" => FixKind::PointAt { ip: ip()? },
+        "add" => FixKind::AddByIp { ip: ip()?, name: p.new_name.clone(), driver: p.driver.clone(), protocol, snmp: p.snmp },
+        _ => return None,
+    })
 }
 
 /// The plans folder, `<local_data>\plans`, held as itself (`guard::own_folder`): made when
@@ -3128,13 +4311,7 @@ fn claim_plan(plans: guard::OwnFolder, id: &str, svc: &Services) -> Result<Claim
         Err(guard::AtError::Busy) => return Err(Failure::new("busy", "Another apply of this plan is running, so nothing was changed.").with_state("running")),
         Err(e) => return Err(plans_at(e)),
     };
-    let (state, entries) = read_journal(svc);
-    if matches!(state, "damaged" | "too_big") {
-        return Err(journal_failure(crate::store_lock::Refused::Damaged));
-    }
-    if !matches!(state, "read" | "missing") {
-        return Err(Failure::new("io", "The journal of fixes could not be read, so nothing was changed.").with_state("journal_unavailable").with_detail(state));
-    }
+    let entries = journal_for_change(svc)?;
     let mark = format!("{id}.applied");
     let journaled = entries.iter().any(|e| e.old.get("plan").map(String::as_str) == Some(id));
     let claimed = |b: &[u8]| serde_json::from_slice::<serde_json::Value>(b).ok().is_some_and(|v| v.get("state").and_then(|s| s.as_str()) == Some("claimed"));
@@ -3228,17 +4405,24 @@ fn window_words(kind: &FixKind, snap: &Snapshot, p: Option<&Printer>, jobs: &[QJ
 /// What a `why_not` says in a summary.
 fn why_words(w: &str) -> &'static str {
     match w {
-        "needs_admin" => "it needs administrator rights, so it is a preview only (done in VibePrint's window)",
-        "needs_window" | "server_connection" => "the printer is a connection to another PC's printer, which is never changed from here",
-        "elevated" => "use-online is not done from an elevated shell",
+        "needs_admin" => "it needs administrator rights, and this shell is not elevated",
+        "needs_window" | "server_connection" => "the printer is a connection to another PC's printer, where only clear-my-jobs is done (its settings live on that PC)",
         "not_offline" => "the printer is not set to use offline",
         "nothing_to_do" => "this account has no job in that queue",
         "queue_unread" => "the queue could not be read",
+        "queue_empty" => "the queue holds no job",
         "no_address" => "no IPv4 address is known for it (--address names one)",
         "not_wsd" => "the printer's port is not a WSD port",
         "not_tcp" => "the printer's port is not a Standard TCP/IP port",
         "snmp_already_off" => "the port's SNMP check is off already",
-        "clear_my_jobs" => "without other users' jobs it is the same as clear-my-jobs, which is the fix done here",
+        "clear_my_jobs" => "without other users' jobs it is the same as clear-my-jobs, which needs no administrator rights",
+        "no_answer" => "nothing answered at that address",
+        "not_a_printer" => "the device there does not answer on 9100 or 515 (IPP only, or no printer)",
+        "port_closed" => "the device there does not answer on the port of the protocol asked for",
+        "other_device" => "another device than the one Windows knows for that printer answers there",
+        "no_such_driver" => "Windows has no driver of that name (drivers lists them)",
+        "name_taken" => "Windows has a printer of that name already",
+        "bad_name" => "that is not a name Windows takes for a printer",
         _ => "the Print Spooler is not running",
     }
 }
@@ -3250,125 +4434,256 @@ fn plan_cmd(a: &PlanArgs, svc: &Services) -> Outcome<J> {
     }
 }
 
+/// What the device at a plan's address said, and what the plan takes from it.
+struct Seen {
+    ip: Ipv4Addr,
+    answers: Option<Answers>,
+    protocol: crate::helper::Protocol,
+    snmp: bool,
+    identity: Option<&'static str>,
+    /// Why the plan is not ready because of the device, if it is not.
+    why: Option<&'static str>,
+}
+
+/// Ask the device at `ip` as the window's Add by IP asks it (`probe::ask`, community public only),
+/// under VibePrint's network lock, within the probe's time; then what the window takes from it:
+/// the protocol and SNMP check (`fixes::protocol_for`, or the ones asked for, whose port must
+/// answer), and for a printer that has a device already the identity rule (`status::ident`
+/// against what Windows knows of it: another device is `other_device`).
+fn see_device(svc: &Services, ip: Ipv4Addr, lpr: Option<bool>, snmp: Option<bool>, known: Option<&crate::status::Known>) -> Result<Seen, Failure> {
+    let answers = {
+        let _lock = take_floor(svc, &format!("probe:{ip}"), 0)?;
+        let net = svc.pc.net();
+        let (tx, rx) = channel();
+        let _ = std::thread::Builder::new().stack_size(512 * 1024).spawn(move || {
+            let _ = tx.send(crate::probe::ask(net, IpAddr::V4(ip), crate::ipp::DEFAULT_PATH, crate::snmp::COMMUNITY));
+        });
+        rx.recv_timeout(Duration::from_millis(svc.limits.probe_ms)).ok()
+    };
+    let asked_protocol = if lpr == Some(true) { crate::helper::Protocol::Lpr } else { crate::helper::Protocol::Raw };
+    let mut seen = Seen { ip, answers: None, protocol: asked_protocol, snmp: snmp.unwrap_or(false), identity: None, why: None };
+    let Some(a) = answers else {
+        seen.why = Some("no_answer");
+        return Ok(seen);
+    };
+    match crate::fixes::protocol_for(&a) {
+        Ok((protocol, s)) => {
+            seen.protocol = match lpr {
+                Some(true) => crate::helper::Protocol::Lpr,
+                Some(false) => crate::helper::Protocol::Raw,
+                None => protocol,
+            };
+            seen.snmp = snmp.unwrap_or(s);
+            let port = if seen.protocol == crate::helper::Protocol::Raw { 9100 } else { 515 };
+            if !a.open(port) {
+                seen.why = Some("port_closed");
+            }
+        }
+        Err(_) => seen.why = Some(if a.anything() { "not_a_printer" } else { "no_answer" }),
+    }
+    if let Some(k) = known
+        && a.answers()
+    {
+        let id = match crate::status::ident(k, &crate::status::Device::of(&a, a.model().as_deref())) {
+            crate::status::Ident::Same => "same",
+            crate::status::Ident::Other(_) => "other",
+            crate::status::Ident::Unconfirmed => "unconfirmed",
+        };
+        seen.identity = Some(id);
+        if id == "other" && seen.why.is_none() {
+            seen.why = Some("other_device");
+        }
+    }
+    seen.answers = Some(a);
+    Ok(seen)
+}
+
+/// The identity of the device that answered, as the window records it with a fix that points a
+/// printer there (`controller`'s `device_at`: mac, model, uuid, serial).
+fn device_of(a: &Answers) -> std::collections::BTreeMap<String, String> {
+    let mut m = std::collections::BTreeMap::new();
+    let uuid = match &a.ipp {
+        Some(crate::ipp::Outcome::Answered(x)) => x.uuid.clone(),
+        _ => None,
+    };
+    let serial = match &a.snmp {
+        crate::snmp::Outcome::Answered(s) => s.serial.clone(),
+        _ => None,
+    };
+    for (k, v) in [("mac", a.mac.map(|x| crate::net::mac_text(&x))), ("model", a.model()), ("uuid", uuid), ("serial", serial)] {
+        if let Some(v) = v.map(|v| crate::text::clean_max(&v, 120)).filter(|v| !v.is_empty()) {
+            m.insert(k.to_string(), v);
+        }
+    }
+    m
+}
+
 fn plan_run(a: &PlanArgs, svc: &Services) -> Result<Outcome<J>, Failure> {
     let snap = svc.pc.read();
     settle_interrupted(svc, &snap);
+    if svc.bound() {
+        prune_records(svc);
+    }
     let up = spooler_up(&snap);
     let p: Option<Printer> = match &a.name {
         None => None,
         Some(_) if !up => return Err(Failure::refused("The Print Spooler is not running, so the printers could not be read and nothing was planned.", "spooler_not_running")),
         Some(n) => Some(pick_one(&snap, n)?),
     };
+    // Whose jobs (clear-my-jobs): an unknown token counts as elevated (fails closed).
     let elevated = svc.elevated != Some(false);
+    let admin = svc.admin();
     let conn = p.as_ref().is_some_and(is_connection);
     let kind_of = |p: &Printer| checkup::kind_of(&snap, p);
     let tcp = p.as_ref().and_then(|p| checkup::port_of(&snap, p)).and_then(|x| x.tcp.clone());
-    let protocol = if a.lpr { crate::helper::Protocol::Lpr } else { crate::helper::Protocol::Raw };
     let no_jobs: Vec<QJob> = Vec::new();
     let queue = p.as_ref().and_then(|p| snap.queues.get(&p.name));
     let all_jobs: &[QJob] = queue.and_then(|q| q.as_ref().ok()).map_or(&no_jobs, Vec::as_slice);
+    let journal = read_journal(svc).1;
+    // What Windows knows of the printer's device (`checkup::known_of`), for the identity rule.
+    let known = p.as_ref().map(|pr| {
+        let port = checkup::port_of(&snap, pr).cloned();
+        let address = crate::ports::address(kind_of(pr), port.as_ref().unwrap_or(&Port { name: pr.first_port().into(), ..Port::default() }));
+        checkup::known_of(&journal, pr, port.as_ref(), &address)
+    });
     let mut judged: Option<Judged> = None;
+    let mut seen: Option<Seen> = None;
     let mut why: Option<&'static str> = None;
+    let mut driver = String::new();
+    let admin_why = |w: Option<&'static str>| w.or((!admin).then_some("needs_admin"));
     let words = match a.fix {
         "use-online" => {
             why = if conn {
                 Some("needs_window")
             } else if !p.as_ref().is_some_and(Printer::work_offline) {
                 Some("not_offline")
-            } else if elevated {
-                Some("elevated")
             } else {
                 None
             };
             Some(window_words(&FixKind::UseOnline, &snap, p.as_ref(), all_jobs))
         }
-        "clear-my-jobs" => {
-            if conn {
-                why = Some("needs_window");
-                None
-            } else {
-                match (queue, p.as_ref()) {
-                    (Some(Ok(jobs)), Some(pr)) => {
-                        let j = judge_queue(svc, pr, jobs, &svc.pc.me(), elevated);
-                        let mine: Vec<QJob> = j.mine.iter().take(JOBS_PER_PLAN).map(|(q, _)| QJob { mine: true, ..q.clone() }).collect();
-                        if mine.is_empty() {
-                            why = Some("nothing_to_do");
-                        }
-                        let w = (!mine.is_empty()).then(|| window_words(&FixKind::ClearQueue, &snap, Some(pr), &mine));
-                        judged = Some(j);
-                        w
-                    }
-                    (_, Some(pr)) => {
-                        why = Some(if checkup_code(&snap, pr) == Some(ERROR_ACCESS_DENIED) { "needs_admin" } else { "queue_unread" });
-                        None
-                    }
-                    _ => None,
+        "clear-my-jobs" => match (queue, p.as_ref()) {
+            (Some(Ok(jobs)), Some(pr)) => {
+                let j = judge_queue(svc, pr, jobs, &svc.pc.me(), elevated);
+                let mine: Vec<QJob> = j.mine.iter().take(JOBS_PER_PLAN).map(|(q, _)| QJob { mine: true, ..q.clone() }).collect();
+                if mine.is_empty() {
+                    why = Some("nothing_to_do");
                 }
+                let w = (!mine.is_empty()).then(|| window_words(&FixKind::ClearQueue, &snap, Some(pr), &mine));
+                judged = Some(j);
+                w
             }
-        }
+            (_, Some(pr)) => {
+                why = Some(if checkup_code(&snap, pr) == Some(ERROR_ACCESS_DENIED) { "needs_admin" } else { "queue_unread" });
+                None
+            }
+            _ => None,
+        },
         "clear-queue" => {
             let w = window_words(&FixKind::ClearQueue, &snap, p.as_ref(), all_jobs);
-            why = Some(if conn {
-                "needs_window"
-            } else if w.admin {
-                "needs_admin"
+            why = admin_why(if conn {
+                Some("needs_window")
+            } else if !matches!(queue, Some(Ok(_))) {
+                Some("queue_unread")
+            } else if all_jobs.is_empty() {
+                Some("queue_empty")
+            } else if !w.admin {
+                Some("clear_my_jobs")
             } else {
-                "clear_my_jobs"
+                None
             });
             Some(w)
         }
         "switch-tcp" => {
-            let wsd_ip = p.as_ref().and_then(|p| checkup::port_of(&snap, p)).and_then(|x| x.wsd.as_ref()).and_then(|w| w.ips.iter().find_map(|i| if let IpAddr::V4(v4) = canonical(*i) { Some(v4) } else { None }));
+            let wsd_ip = p.as_ref().and_then(|p| checkup::port_of(&snap, p)).and_then(|x| x.wsd.as_ref()).and_then(|w| w.ips.iter().find_map(|i| if let IpAddr::V4(v4) = canonical(*i) { crate::helper::valid_ipv4(&v4.to_string()) } else { None }));
             let ip = a.address.or(wsd_ip);
-            why = Some(if conn {
-                "server_connection"
+            let pre = if conn {
+                Some("server_connection")
             } else if p.as_ref().is_some_and(|p| kind_of(p) != Kind::Wsd) {
-                "not_wsd"
+                Some("not_wsd")
             } else if ip.is_none() {
-                "no_address"
+                Some("no_address")
             } else {
-                "needs_admin"
-            });
-            ip.map(|ip| window_words(&FixKind::SwitchToTcp { ip, protocol, snmp: a.snmp }, &snap, p.as_ref(), all_jobs))
+                None
+            };
+            if let (None, Some(ip)) = (pre, ip) {
+                seen = Some(see_device(svc, ip, a.lpr, a.snmp, known.as_ref())?);
+            }
+            why = admin_why(pre.or(seen.as_ref().and_then(|s| s.why)));
+            ip.map(|ip| {
+                let (protocol, snmp) = seen.as_ref().map_or((crate::helper::Protocol::Raw, false), |s| (s.protocol, s.snmp));
+                window_words(&FixKind::SwitchToTcp { ip, protocol, snmp }, &snap, p.as_ref(), all_jobs)
+            })
         }
         "point-at" => {
-            why = Some(if conn {
-                "server_connection"
+            let pre = if conn {
+                Some("server_connection")
             } else if tcp.is_none() {
-                "not_tcp"
+                Some("not_tcp")
             } else {
-                "needs_admin"
-            });
+                None
+            };
+            if let (None, Some(ip)) = (pre, a.address) {
+                seen = Some(see_device(svc, ip, None, None, known.as_ref())?);
+            }
+            why = admin_why(pre.or(seen.as_ref().and_then(|s| s.why)));
             a.address.map(|ip| window_words(&FixKind::PointAt { ip }, &snap, p.as_ref(), all_jobs))
         }
         "snmp-off" => {
-            why = Some(if conn {
-                "server_connection"
+            why = admin_why(if conn {
+                Some("server_connection")
             } else if tcp.is_none() {
-                "not_tcp"
+                Some("not_tcp")
             } else if tcp.as_ref().is_some_and(|t| !t.snmp) {
-                "snmp_already_off"
+                Some("snmp_already_off")
             } else {
-                "needs_admin"
+                None
             });
             Some(window_words(&FixKind::SnmpOff, &snap, p.as_ref(), all_jobs))
         }
         "restart-spooler" => {
-            why = Some("needs_admin");
+            why = admin_why(None);
             Some(window_words(&FixKind::RestartSpooler, &snap, None, &no_jobs))
         }
         _ => {
-            // add: the words only; nothing is looked up or asked.
-            why = Some("needs_admin");
-            let (ip, name, driver) = (a.address.unwrap_or(Ipv4Addr::UNSPECIFIED), units_of(a.new_name.as_deref().unwrap_or_default()), a.driver.clone().unwrap_or_default());
-            Some(window_words(&FixKind::AddByIp { ip, name, driver, protocol, snmp: a.snmp }, &snap, None, &no_jobs))
+            // add: the window's Add by IP checks (`add_ready`): the name Windows takes and does not
+            // have yet, a driver Windows has, a device that answers as a printer.
+            let ip = a.address.unwrap_or(Ipv4Addr::UNSPECIFIED);
+            let name = units_of(a.new_name.as_deref().unwrap_or_default().trim());
+            let printers: Vec<Printer> = match &snap.list {
+                List::Printers(v) => v.clone(),
+                _ => Vec::new(),
+            };
+            let installed = svc.pc.drivers();
+            let pre = if !up {
+                Some("spooler_not_running")
+            } else if !crate::helper::valid_new_name(&name) {
+                Some("bad_name")
+            } else if printers.iter().any(|x| crate::shd::same_printer(&x.name, &name)) {
+                Some("name_taken")
+            } else {
+                match driver_named(a.driver.as_deref().unwrap_or_default(), &installed) {
+                    Some(d) => {
+                        driver = d;
+                        None
+                    }
+                    None => Some("no_such_driver"),
+                }
+            };
+            if pre.is_none() {
+                seen = Some(see_device(svc, ip, a.lpr, a.snmp, None)?);
+            }
+            why = admin_why(pre.or(seen.as_ref().and_then(|s| s.why)));
+            let (protocol, snmp) = seen.as_ref().map_or((a.lpr.map_or(crate::helper::Protocol::Raw, |l| if l { crate::helper::Protocol::Lpr } else { crate::helper::Protocol::Raw }), a.snmp.unwrap_or(false)), |s| (s.protocol, s.snmp));
+            let shown_driver = if driver.is_empty() { a.driver.clone().unwrap_or_default() } else { driver.clone() };
+            Some(window_words(&FixKind::AddByIp { ip, name, driver: shown_driver, protocol, snmp }, &snap, None, &no_jobs))
         }
     };
     let ready = why.is_none();
     let now = svc.now();
-    // A ready plan is saved (the only two that are ever ready: use-online and clear-my-jobs).
+    // A ready plan is saved.
     let mut id: Option<String> = None;
-    if ready && let Some(pr) = &p {
+    if ready {
         let me = svc.pc.me();
         let jobs: Vec<BoundJob> = judged
             .as_ref()
@@ -3382,15 +4697,56 @@ fn plan_run(a: &PlanArgs, svc: &Services) -> Result<Outcome<J>, Failure> {
             .unwrap_or_default();
         let plans = plans_folder(svc, true)?.ok_or_else(|| Failure::new("io", "VibePrint's plans folder could not be made, so nothing was planned."))?;
         prune_plans(&plans, now);
+        let bind = svc.bound();
+        let address = match (a.fix, &seen, a.address) {
+            ("switch-tcp" | "point-at" | "add", Some(s), _) => s.ip.to_string(),
+            (_, _, Some(ip)) if a.fix != "clear-queue" => ip.to_string(),
+            _ => String::new(),
+        };
+        let (lpr, snmp) = match (a.fix, &seen) {
+            ("switch-tcp" | "add", Some(s)) => (s.protocol == crate::helper::Protocol::Lpr, s.snmp),
+            _ => (false, false),
+        };
+        let device = seen.as_ref().and_then(|s| s.answers.as_ref()).map(device_of).unwrap_or_default();
+        let old_address = if a.fix == "point-at" { tcp.as_ref().map(|t| t.target().to_string()).unwrap_or_default() } else { String::new() };
+        let new_name = if a.fix == "add" { units_of(a.new_name.as_deref().unwrap_or_default().trim()) } else { Vec::new() };
         let mut saved = None;
         for k in 0..8 {
             let made = now + k;
             let pid = format!("{:015}-{:05}", made.max(0), this_pid() % 100_000);
-            let mut file = PlanFile { app: APP_NAME.into(), format: PLAN_FORMAT, id: pid.clone(), fix: a.fix.into(), made_ms: made, printer: pr.name.clone(), port: pr.port.clone(), attributes: pr.attributes, me: me.clone(), jobs: jobs.clone(), digest: String::new() };
+            let mut file = PlanFile {
+                app: APP_NAME.into(),
+                format: PLAN_FORMAT,
+                id: pid.clone(),
+                fix: a.fix.into(),
+                made_ms: made,
+                printer: p.as_ref().map(|p| p.name.clone()).unwrap_or_default(),
+                port: p.as_ref().map(|p| p.port.clone()).unwrap_or_default(),
+                attributes: p.as_ref().map_or(0, |p| p.attributes),
+                me: me.clone(),
+                jobs: jobs.clone(),
+                address: address.clone(),
+                lpr,
+                snmp,
+                new_name: new_name.clone(),
+                driver: if a.fix == "add" { driver.clone() } else { String::new() },
+                old_address: old_address.clone(),
+                device: device.clone(),
+                digest: String::new(),
+            };
             file.digest = plan_digest(&file);
             let body = serde_json::to_vec_pretty(&file).unwrap_or_default();
             match plans.write(&format!("{pid}.json"), &body, false) {
                 Ok(()) => {
+                    // From a shell that is (or may be) elevated the plan is bound in the
+                    // administrator-only store by its exact bytes, or it is not kept.
+                    if bind {
+                        let put = crate::trust::sha256_bytes(&body).map(|s| svc.pc.record_put(&plan_record(&pid), &bound_value(&s, made)));
+                        if !matches!(put, Some(Ok(()))) {
+                            let _ = guard::delete_at(plans.held(), OsStr::new(&format!("{pid}.json")));
+                            return Err(Failure::new("io", "The plan could not be bound in VibePrint's administrator-only record store, so it was not kept and nothing was changed.").with_state("plan_unbound"));
+                        }
+                    }
                     saved = Some(pid);
                     break;
                 }
@@ -3407,14 +4763,15 @@ fn plan_run(a: &PlanArgs, svc: &Services) -> Result<Outcome<J>, Failure> {
     } else {
         plan_obj.push(("printer".into(), J::Null));
     }
-    let (title, steps, note, admin) = match &words {
-        Some(w) => (said_opt(&w.title, 300), J::Arr(w.steps.iter().map(|s| J::Str(said(s, 400))).collect()), said_opt(&w.note, 300), w.admin || why == Some("needs_admin")),
-        None => (J::Null, J::Arr(Vec::new()), J::Null, why == Some("needs_admin")),
+    let needs_admin = ADMIN_FIXES.contains(&a.fix) || why == Some("needs_admin");
+    let (title, steps, note) = match &words {
+        Some(w) => (said_opt(&w.title, 300), J::Arr(w.steps.iter().map(|s| J::Str(said(s, 400))).collect()), said_opt(&w.note, 300)),
+        None => (J::Null, J::Arr(Vec::new()), J::Null),
     };
     plan_obj.extend([
         ("ready".to_string(), J::from(ready)),
         ("why_not".to_string(), J::from(why)),
-        ("needs_admin".to_string(), J::from(admin)),
+        ("needs_admin".to_string(), J::from(needs_admin)),
         ("title".to_string(), title),
         ("steps".to_string(), steps),
         ("note".to_string(), note),
@@ -3468,6 +4825,22 @@ fn plan_run(a: &PlanArgs, svc: &Services) -> Result<Outcome<J>, Failure> {
         rest.push(("others", J::from(j.others)));
         rest.push(("unconfirmed", J::from(j.unconfirmed)));
     }
+    if let Some(s) = &seen {
+        let show = Show { private: a.private };
+        let mac = s.answers.as_ref().and_then(|x| x.mac);
+        let model = s.answers.as_ref().and_then(Answers::model).map_or(J::Null, |m| show.written_opt(&m, NAME_CAP, mac.as_ref()));
+        rest.push((
+            "device",
+            obj! {
+                "address" => s.ip.to_string(),
+                "answers" => s.answers.as_ref().is_some_and(Answers::answers),
+                "protocol" => s.protocol.word(),
+                "snmp" => s.snmp,
+                "identity" => s.identity,
+                "model" => model,
+            },
+        ));
+    }
     rest.push(("withheld", core::withheld(a.private, &["document"])));
     Ok(Outcome::ok(J::result(summary, rest)))
 }
@@ -3507,38 +4880,64 @@ fn apply_run(id: &str, svc: &Services) -> Result<Outcome<J>, Failure> {
     if now - plan.made_ms > PLAN_VALID_MS || plan.made_ms > now + 60_000 {
         return Err(Failure::refused("That plan was made more than 1 hour ago, so nothing was changed.", "expired"));
     }
-    let elevated = svc.elevated != Some(false);
-    if plan.fix == "use-online" && elevated {
-        return Err(Failure::refused("use-online is not done from an elevated shell (the same call would carry administrator rights), so nothing was changed.", "elevated"));
+    let admin_fix = ADMIN_FIXES.contains(&plan.fix.as_str());
+    // The administrator fixes only with a token that is elevated already: nothing is tried, and
+    // nothing ever asks for the rights.
+    if admin_fix && !svc.admin() {
+        return Err(Failure::refused("That fix needs administrator rights, and this shell is not elevated (or its token could not be told), so nothing was changed.", "needs_admin"));
+    }
+    // The elevated-shell rule: from a shell that is (or may be) elevated a plan is carried out only
+    // when the administrator-only store binds its exact bytes (it was made there, in an elevated
+    // shell, and not changed since). A plan file alone, which any program of the account could
+    // have put there, never steers the elevated token.
+    let bound = svc.bound();
+    if bound && !record_binds(svc, &plan_record(id), crate::trust::sha256_bytes(&bytes).as_deref()) {
+        return Err(Failure::refused("That plan is not bound in VibePrint's administrator-only record store (it was not made in an elevated shell, or its file changed since), so this elevated shell does nothing with it.", "plan_unbound"));
     }
     let snap = svc.pc.read();
     settle_interrupted(svc, &snap);
+    if svc.bound() {
+        prune_records(svc);
+    }
     let mut claim = claim_plan(plans, id, svc)?;
-    // Every plan-time rule again, on Windows as it is now.
-    if !spooler_up(&snap) {
+    // Every plan-time rule again, on Windows as it is now. The spooler's restart is the one fix
+    // for a spooler that is not up.
+    if plan.fix != "restart-spooler" && !spooler_up(&snap) {
         return Err(Failure::refused("The Print Spooler is not running, so nothing was changed.", "spooler_not_running"));
     }
-    let p = match &snap.list {
-        List::Printers(v) => v.iter().find(|p| p.name == plan.printer).cloned(),
-        _ => None,
+    let p = if plan.printer.is_empty() {
+        None
+    } else {
+        let found = match &snap.list {
+            List::Printers(v) => v.iter().find(|p| p.name == plan.printer).cloned(),
+            _ => None,
+        };
+        let Some(p) = found else { return Err(Failure::new("not_found", "The planned printer is not in Windows' list any more, so nothing was changed.").with_state("no_such_printer")) };
+        if is_connection(&p) && plan.fix != "clear-my-jobs" {
+            return Err(Failure::refused("That printer is a connection to another PC's printer, where only clear-my-jobs is done; nothing was changed.", "needs_window"));
+        }
+        if p.port != plan.port {
+            return Err(Failure::new("changed", "The printer's port is not the one the plan saw, so nothing was changed.").with_items(vec![obj! { "what" => "port" }]));
+        }
+        Some(p)
     };
-    let Some(p) = p else { return Err(Failure::new("not_found", "The planned printer is not in Windows' list any more, so nothing was changed.").with_state("no_such_printer")) };
-    if is_connection(&p) {
-        return Err(Failure::refused("That printer is a connection to another PC's printer, which is never changed from here; nothing was changed.", "needs_window"));
-    }
-    if p.port != plan.port {
-        return Err(Failure::new("changed", "The printer's port is not the one the plan saw, so nothing was changed.").with_items(vec![obj! { "what" => "port" }]));
-    }
     let me = svc.pc.me();
     if me != plan.me {
         return Err(Failure::new("changed", "This account is not the one the plan was made by, so nothing was changed.").with_state("account"));
     }
+    // The bound record is used up here: the plan is carried out once.
+    if bound && svc.pc.record_drop(&plan_record(id)).is_err() {
+        return Err(Failure::new("io", "The plan's record in VibePrint's administrator-only record store could not be used up, so nothing was changed.").with_state("plan_unbound"));
+    }
     let mut head: Vec<(String, J)> = vec![("plan".into(), J::from(id)), ("fix".into(), J::from(plan.fix.clone()))];
-    head.extend(printer_pairs(&p.name));
-    if plan.fix == "use-online" {
-        apply_online(svc, &plan, &p, &mut claim, head)
-    } else {
-        apply_jobs(svc, &plan, &p, &snap, &me, elevated, &mut claim, head)
+    match &p {
+        Some(p) => head.extend(printer_pairs(&p.name)),
+        None => head.push(("printer".into(), J::Null)),
+    }
+    match (plan.fix.as_str(), &p) {
+        ("use-online", Some(p)) => apply_online(svc, &plan, p, &mut claim, head),
+        ("clear-my-jobs", Some(p)) => apply_jobs(svc, &plan, p, &snap, &me, svc.elevated != Some(false), &mut claim, head),
+        _ => apply_admin(svc, &plan, p.as_ref(), &mut claim, head),
     }
 }
 
@@ -3591,7 +4990,8 @@ fn apply_online(svc: &Services, plan: &PlanFile, p: &Printer, claim: &mut Claim,
 
 /// clear-my-jobs: each planned job judged again against the queue as it is now (still there,
 /// still exactly as planned, still this account's), the pending entry, one delete per job that
-/// passed, the outcome.
+/// passed, the outcome. On a connection the queue is the one the PC sharing it handed over, and
+/// the deletes go to it through Windows, as the window's Clear my jobs sends them.
 #[allow(clippy::too_many_arguments)]
 fn apply_jobs(svc: &Services, plan: &PlanFile, p: &Printer, snap: &Snapshot, me: &Me, elevated: bool, claim: &mut Claim, mut head: Vec<(String, J)>) -> Result<Outcome<J>, Failure> {
     let queue = match snap.queues.get(&p.name) {
@@ -3712,6 +5112,127 @@ fn apply_jobs(svc: &Services, plan: &PlanFile, p: &Printer, snap: &Snapshot, me:
     Ok(Outcome { result: Some(result), error })
 }
 
+/// An administrator fix: the window's own run (`run_fix`) on what the plan was planned on, the
+/// plan's id and digest in its journal entry, the plan's marks around it.
+fn apply_admin(svc: &Services, plan: &PlanFile, p: Option<&Printer>, claim: &mut Claim, mut head: Vec<(String, J)>) -> Result<Outcome<J>, Failure> {
+    let kind = plan_kind(plan).ok_or_else(|| Failure::refused("That plan is damaged or was changed by hand, so nothing was changed.", "plan_damaged"))?;
+    let sink = CliSink::new(svc, Some((plan.id.clone(), plan.digest.clone())));
+    let port = p.map(|p| p.first_port().to_string()).unwrap_or_default();
+    let entries = journal_for_change(svc)?;
+    let ran = run_fix(svc, entries, &kind, p.map(|p| p.name.as_slice()), &port, &plan.old_address, &plan.device, &sink)?;
+    let mut marked = true;
+    if let Some(e) = ran.entry {
+        marked = claim.started(e);
+        marked &= claim.done(e, &ran.state);
+    }
+    // A fix that was done is recorded in the administrator-only store by its journal entry, so an
+    // undo later rests on that record, never on the journal's word alone.
+    let recorded = ran.state == "done" && ran.outcome.as_ref().is_some_and(|e| Some(e.id) == ran.entry && record_fix(svc, e));
+    let state = ran_state(&ran);
+    head.push(("entry".into(), J::from(ran.entry)));
+    head.push(("state".into(), J::from(state)));
+    head.push(("plan_marked".into(), J::from(marked)));
+    head.push(("undo_record".into(), J::from(recorded)));
+    let what = match p {
+        Some(p) => format!("{} on {}", plan.fix, quoted(&p.name)),
+        None => plan.fix.clone(),
+    };
+    let summary = match state {
+        "done" => format!("Applied {what}: done (note says what is true now)."),
+        "changed" => format!("Not done: {what}: Windows is not what the plan saw any more (note says what)."),
+        "refused" => format!("Not done: {what}: the helper's own check refused it (note says why)."),
+        "unknown" => format!("{what}: the step did not finish within its time, so whether it went through is not known."),
+        _ => format!("Not done: {what} failed (note says why)."),
+    };
+    let result = J::result(
+        summary,
+        vec![
+            ("applied", J::Obj(head)),
+            ("note", J::Str(said(&ran.words, 400))),
+            ("background", J::from(ran.background.clone())),
+            ("journal_written", J::from(ran.written)),
+            ("withheld", core::withheld(false, &[])),
+        ],
+    );
+    Ok(Outcome { result: Some(result), error: ran_error(&ran) })
+}
+
+/// The fix of journal entry `e` recorded in the administrator-only store (`fix-<id>`, the SHA-256
+/// of the outcome entry the sink itself wrote: PRINTP-N-2). False when it could not be.
+fn record_fix(svc: &Services, e: &Entry) -> bool {
+    let Some(sha) = entry_digest(e) else { return false };
+    svc.pc.record_put(&fix_record(e.id), &bound_value(&sha, svc.now())).is_ok()
+}
+
+// ---------- undo ----------
+
+fn undo_cmd(entry: u64, svc: &Services) -> Outcome<J> {
+    match undo_run(entry, svc) {
+        Ok(o) => o,
+        Err(f) => Outcome::fail(f),
+    }
+}
+
+/// `undo <entry>`: the window's Journal Undo. The entry must be this PC's and still undoable
+/// against a fresh read (`journal::undo`, the window's own check); then, from an elevated shell,
+/// the window's own run of `FixKind::Undo` (which checks again and journals the undo, and marks
+/// the entry it undid). One undo of an entry at a time (`undo-<id>.lock` in the plans folder).
+fn undo_run(id: u64, svc: &Services) -> Result<Outcome<J>, Failure> {
+    let missing = || Failure::new("not_found", "The journal holds no fix of this PC with that id.").with_value(OsStr::new(&id.to_string()));
+    let snap = svc.pc.read();
+    settle_interrupted(svc, &snap);
+    if svc.bound() {
+        prune_records(svc);
+    }
+    let entries = journal_for_change(svc)?;
+    let e = entries.iter().find(|x| x.id == id).cloned().ok_or_else(missing)?;
+    if !spooler_up(&snap) {
+        return Err(Failure::refused("The Print Spooler is not running, so nothing was undone.", "spooler_not_running"));
+    }
+    undo_check(&e, &entries, &snap).map_err(|w| Failure::refused("That fix cannot be undone now; detail has the window's words for why.", "cannot_undo").with_detail(said(&w, DESCR_CAP)))?;
+    if !svc.admin() {
+        return Err(Failure::refused("Undo needs administrator rights, and this shell is not elevated (or its token could not be told), so nothing was undone.", "needs_admin"));
+    }
+    // The elevated-shell rule: what an undo puts back comes from the journal, which any program of
+    // the account can write; so the fix must be one this command line recorded in the
+    // administrator-only store when it made it, and the entry must still be what it recorded.
+    if !record_binds(svc, &fix_record(id), entry_digest(&e).as_deref()) {
+        return Err(Failure::refused("VibePrint-cli.exe holds no administrator-side record of that fix as the journal has it (the window's own fixes are undone in the window), so nothing was undone.", "no_record"));
+    }
+    let plans = plans_folder(svc, true)?.ok_or_else(|| Failure::new("io", "VibePrint's plans folder could not be made, so nothing was undone."))?;
+    let _lock = match plans.lock(&format!("undo-{id}.lock")) {
+        Ok(l) => l,
+        Err(guard::AtError::Busy) => return Err(Failure::new("busy", "Another undo of that entry is running, so nothing was undone.").with_state("running")),
+        Err(e) => return Err(plans_at(e)),
+    };
+    let sink = CliSink::new(svc, None);
+    let printer = (!e.printer.is_empty()).then(|| units_of(&e.printer));
+    // PRINTP-N-1: the very entries checked above (the record bound THIS entry) are the ones the
+    // window's run undoes from; the journal is not read again before the change.
+    let ran = run_fix(svc, entries, &FixKind::Undo { entry: id }, printer.as_deref(), "", "", &std::collections::BTreeMap::new(), &sink)?;
+    if ran.state == "done" {
+        let _ = svc.pc.record_drop(&fix_record(id));
+    }
+    let state = ran_state(&ran);
+    let fix = HISTORY_FIXES.iter().find(|f| **f == e.fix && **f != "other").copied().unwrap_or("other");
+    let mut undone: Vec<(String, J)> = vec![("entry".into(), J::from(id)), ("fix".into(), J::from(fix))];
+    match &printer {
+        Some(u) => undone.extend(printer_pairs(u)),
+        None => undone.push(("printer".into(), J::Null)),
+    }
+    undone.push(("undo_entry".into(), J::from(ran.entry)));
+    undone.push(("state".into(), J::from(state)));
+    let summary = match state {
+        "done" => format!("Undone: {fix} (entry {id}); the journal marks it undone."),
+        "changed" => format!("Not undone: {fix} (entry {id}): what it set changed since (note says what)."),
+        "refused" => format!("Not undone: {fix} (entry {id}): the helper's own check refused it (note says why)."),
+        "unknown" => format!("{fix} (entry {id}): the undo did not finish within its time, so whether it went through is not known."),
+        _ => format!("Not undone: {fix} (entry {id}) failed (note says why)."),
+    };
+    let result = J::result(summary, vec![("undone", J::Obj(undone)), ("note", J::Str(said(&ran.words, 400))), ("journal_written", J::from(ran.written)), ("withheld", core::withheld(false, &[]))]);
+    Ok(Outcome { result: Some(result), error: ran_error(&ran) })
+}
+
 // ---------- test-page ----------
 
 /// Words that make a driver or a port monitor a virtual printer's, whatever its port: the
@@ -3726,35 +5247,13 @@ fn virtual_driver(driver: &str, monitor: &str) -> bool {
     VIRTUAL_WORDS.iter().any(|w| d.contains(w) || m.contains(w)) || m.contains("virtual")
 }
 
-/// A network port's address judged by the readers' own-network rule (`judge`): an IP address as it
-/// is; a host name looked up once, every address it gives judged; no address, or a name that does
-/// not resolve: refused. Refused as `not_own_network`, the reason in `error.items`.
-fn page_on_own_network(svc: &Services, kind: Kind, port: &Port) -> Result<(), Failure> {
-    let refuse = |why: &str| Err(Failure::refused("That printer's address is not on this PC's own network, so nothing was sent.", "not_own_network").with_items(vec![obj! { "why" => why }]));
-    let ips: Vec<IpAddr> = match crate::ports::address(kind, port) {
-        Address::Ip(ip) => vec![ip],
-        Address::Host(h) => match svc.pc.net().resolve(&h) {
-            Ok(v) if !v.is_empty() => v,
-            _ => return refuse("not_resolved"),
-        },
-        _ => return refuse("no_address"),
-    };
-    let adapters = svc.pc.adapters().ok();
-    for ip in ips {
-        if let Err(w) = judge(ip, adapters.as_deref()) {
-            return refuse(w);
-        }
-    }
-    Ok(())
-}
-
 /// Pages per printer and per port in 24 hours at most.
 const PAGE_DAY_MAX: usize = 12;
 const DAY_MS: i64 = 86_400_000;
 
-/// The test page's pacing (F23): under `cli-page.lock`, the record `cli-page-floor.json` (each key
-/// with the times of its pages in the last 24 hours) read through the data folder held as itself;
-/// refused `too_soon` when any key had a page in the last 5 minutes, or has had 12 in the last 24
+/// The test page's daily ceiling (F23, kept as built): under `cli-page.lock`, the record
+/// `cli-page-floor.json` (each key with the times of its pages in the last 24 hours) read through
+/// the data folder held as itself; refused `too_soon` when any key has had 12 in the last 24
 /// hours (`retry_after_ms`); otherwise this page is recorded under every key and written before
 /// the lock is handed back, so a killed command counts too. A record of the older shape (one time
 /// per key) reads as that one time.
@@ -3785,15 +5284,12 @@ fn take_page_floor(svc: &Services, keys: &[String]) -> Result<NetLock, Failure> 
     let mut wait = 0i64;
     for k in keys {
         let times = record.get(k).map(Vec::as_slice).unwrap_or_default();
-        if let Some(last) = times.last() {
-            wait = wait.max(PAGE_FLOOR_MS - (now - last));
-        }
         if times.len() >= PAGE_DAY_MAX {
             wait = wait.max(times[times.len() - PAGE_DAY_MAX] + DAY_MS - now);
         }
     }
     if wait > 0 {
-        return Err(Failure::new("busy", "A test page went to that printer or its port less than 5 minutes ago, or 12 did in the last 24 hours, so nothing was sent this time.").with_state("too_soon").with_items(vec![obj! { "retry_after_ms" => wait as u64 }]));
+        return Err(Failure::new("busy", "12 test pages went to that printer or its port in the last 24 hours, so nothing was sent this time.").with_state("too_soon").with_items(vec![obj! { "retry_after_ms" => wait as u64 }]));
     }
     for k in keys {
         record.entry(k.clone()).or_default().push(now);
@@ -3810,19 +5306,17 @@ fn test_page_cmd(name: &[u16], svc: &Services) -> Outcome<J> {
 }
 
 fn test_page_run(name: &[u16], svc: &Services) -> Result<Outcome<J>, Failure> {
-    // Never from an elevated shell, nor when the token cannot be told (fails closed): the driver
-    // is loaded into this process.
-    if svc.elevated != Some(false) {
-        return Err(Failure::refused("A test page is not printed from an elevated shell (the printer's driver would be loaded into an elevated process), so nothing was sent.", "elevated"));
-    }
     let snap = svc.pc.read();
     settle_interrupted(svc, &snap);
+    if svc.bound() {
+        prune_records(svc);
+    }
     if !spooler_up(&snap) {
         return Err(Failure::refused("The Print Spooler is not running, so nothing was sent.", "spooler_not_running"));
     }
     let p = pick_one(&snap, name)?;
     if is_connection(&p) {
-        return Err(Failure::refused("That printer is a connection to another PC's printer, which is never printed to from here; nothing was sent.", "needs_window"));
+        return Err(Failure::refused("That printer is a connection to another PC's printer, where the window prints no test page either; nothing was sent.", "needs_window"));
     }
     // A real device only, told by its port and driver as the window tells them (`ports::classify`).
     let Some(port) = checkup::port_of(&snap, &p).cloned() else { return Err(Failure::refused("That printer's port is not in Windows' list of ports, so nothing was sent.", "no_port")) };
@@ -3831,7 +5325,7 @@ fn test_page_run(name: &[u16], svc: &Services) -> Result<Outcome<J>, Failure> {
         Kind::Wsd | Kind::Tcp | Kind::Ipp | Kind::Usb | Kind::Cable => {}
         Kind::Virtual => return Err(Failure::refused("That printer writes a file or asks where to (a virtual printer), so nothing was sent.", "virtual_printer")),
         Kind::Cloud => return Err(Failure::refused("That printer is a cloud printer, so nothing was sent.", "cloud_printer")),
-        Kind::Shared => return Err(Failure::refused("That printer is a connection to another PC's printer, which is never printed to from here; nothing was sent.", "needs_window")),
+        Kind::Shared => return Err(Failure::refused("That printer is a connection to another PC's printer, where the window prints no test page either; nothing was sent.", "needs_window")),
         Kind::Other => return Err(Failure::refused("That printer's port is of a kind VibePrint does not know, so nothing was sent.", "not_a_device")),
     }
     // A fax, PDF, XPS or similar driver (or monitor) on a real device's port too (PRINTW-N-1:
@@ -3839,13 +5333,8 @@ fn test_page_run(name: &[u16], svc: &Services) -> Result<Outcome<J>, Failure> {
     if virtual_driver(&p.driver, &port.monitor) {
         return Err(Failure::refused("That printer writes a file, sends a fax or asks where to (a virtual printer by its driver), so nothing was sent.", "virtual_printer"));
     }
-    // A network port only to this PC's own network (PRINTW-N-2, the readers' rule): a host name is
-    // looked up once and every address it gives must pass.
-    if kind.network() {
-        page_on_own_network(svc, kind, &port)?;
-    }
-    // The cool-down and the daily ceiling, by the printer and by its port, recorded before the
-    // page is sent: a killed command counts too.
+    // The daily ceiling, by the printer and by its port, recorded before the page is sent: a
+    // killed command counts too.
     let _floor = take_page_floor(svc, &[format!("page:{}", fnv(&p.name)), format!("port:{}", p.first_port().to_lowercase())])?;
     let now = svc.now();
     let entry = Entry { at: now / 1000, fix: "test-page".into(), printer: p.name_string(), state: "pending".into(), owner: crate::journal::Owner::me(), ..Entry::default() };
@@ -3894,22 +5383,28 @@ fn test_page_run(name: &[u16], svc: &Services) -> Result<Outcome<J>, Failure> {
 /// Live checks of the writers never touch a real printer (BRIEF-WRITER, "Testing a writer"): in a
 /// dev-hooks build, VIBEPRINT_DEV_PC names a JSON file in the checker's scratch folder that stands
 /// in for this PC as `Pc`, reads and writes alike: its printers (name, port, monitor, driver,
-/// attributes, status, a connection or not), their jobs (owner, PC, SID, size, submitted, status)
-/// and who this account is; `set_online`, `delete_job` and `test_page` are applied to that file's
-/// state and recorded in its `calls`. With the seam no call reaches the spooler or the network:
-/// `net` answers nothing and sends nothing (a host name is never looked up), the adapters are the
-/// file's own list (none when it lists none). A `pause` holds a change
-/// before or after it is made, so a kill test can stop the exe in either place. Without the seam
-/// (or without VIBEPRINT_DEV_HOME) a dev-hooks build changes nothing (`Services::writes`). The
-/// module is compiled only with the dev-hooks feature (tests/pe.rs: a shipped exe holds none of
-/// its names).
+/// attributes, status, a connection or not, a WSD device's address), their jobs (owner, PC, SID,
+/// size, submitted, status), its ports beside the printers', its installed drivers, the Print
+/// Spooler's state, the devices that answer on its make-believe network, and who this account is.
+/// `set_online`, `delete_job` and `test_page` are applied to that file's state, and so is every
+/// administrator step: the helper's own job function (`helper::work`) runs over the file's state
+/// as its spooler (`FileSpool`, a `helper::Spool`), so the real job code, its checks and its
+/// answer frames are what a live check exercises; every change is recorded in `calls`. With the
+/// seam no call reaches the spooler, a service or the network: `net` answers from the file's
+/// `devices` and sends nothing (a host name is never looked up), the adapters are the file's own
+/// list (none when it lists none). A `pause` holds a change before or after it is made, or with the
+/// spooler stopped inside a restart (`spooler_stopped`), so a kill test can stop the exe in each
+/// place. Without the seam (or without VIBEPRINT_DEV_HOME) a dev-hooks build changes nothing
+/// (`Services::writes`). The module is compiled only with the dev-hooks feature (tests/pe.rs: a
+/// shipped exe holds none of its names).
 #[cfg(feature = "dev-hooks")]
 pub mod seam {
     use super::{Me, Pc, Services};
-    use crate::printers::ATTR_WORK_OFFLINE as WORK_OFFLINE;
     use crate::checkup::Snapshot;
+    use crate::helper::{Job, Local, Params, PortConfig, Spool};
     use crate::net::{Adapter, Mac};
-    use crate::ports::{Port, TcpConfig};
+    use crate::ports::{Port, TcpConfig, WsdDevice};
+    use crate::printers::ATTR_WORK_OFFLINE as WORK_OFFLINE;
     use crate::printers::{List, Printer, Read, Spooler};
     use crate::probe::{Net, Ping, PortState};
     use crate::queue::Job as QJob;
@@ -3933,9 +5428,19 @@ pub mod seam {
         /// "running" (or empty), "stopped", "disabled"; anything else unknown.
         pub spooler: String,
         pub printers: Vec<FakePrinter>,
+        /// Ports beside the ones the printers' own fields make (a port a switch left behind, one
+        /// a job made); a port named here is this one, whatever a printer's fields say.
+        pub ports: Vec<FakePort>,
+        /// The installed printer drivers.
+        pub drivers: Vec<String>,
+        /// The devices that answer on the make-believe network (no packet is ever sent).
+        pub devices: Vec<FakeDevice>,
         /// The up IPv4 adapters the own-network rule judges by (none: no own network).
         pub adapters: Vec<FakeAdapter>,
         pub pause: Option<Pause>,
+        /// The administrator-only record store's values (`HKLM\SOFTWARE\VibePrint\Companion` on a
+        /// real PC); written only while `elevated` is true, as on a real PC.
+        pub hklm: std::collections::BTreeMap<String, String>,
         /// Every change asked of the fake PC, in order.
         pub calls: Vec<serde_json::Value>,
         pub next_job: u32,
@@ -3953,7 +5458,7 @@ pub mod seam {
         pub hardware: bool,
     }
 
-    /// Hold a change `ms` long at `at`: "before_change" or "after_change".
+    /// Hold a change `ms` long at `at`: "before_change", "after_change", or "spooler_stopped".
     #[derive(Clone, Debug, Default, Serialize, Deserialize)]
     #[serde(default)]
     pub struct Pause {
@@ -3969,6 +5474,10 @@ pub mod seam {
         pub monitor: String,
         /// A Standard TCP/IP port's address.
         pub host: String,
+        /// The SNMP check of that port.
+        pub snmp: bool,
+        /// A WSD port's device address.
+        pub wsd_ip: String,
         pub driver: String,
         pub status: u32,
         pub attributes: u32,
@@ -3980,6 +5489,20 @@ pub mod seam {
         pub refuse_delete: Option<u32>,
         pub page_error: Option<String>,
         pub jobs: Vec<FakeJob>,
+    }
+
+    /// A port as the file holds it (a Standard TCP/IP port's settings when `monitor` is that).
+    #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+    #[serde(default)]
+    pub struct FakePort {
+        pub name: String,
+        pub monitor: String,
+        pub host: String,
+        pub protocol: u32,
+        pub port_number: u32,
+        pub queue: String,
+        pub snmp: bool,
+        pub community: String,
     }
 
     #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -3996,6 +5519,20 @@ pub mod seam {
         pub total_pages: u32,
         pub pages_printed: u32,
         pub position: u32,
+    }
+
+    /// A device on the make-believe network: what it answers when asked (no packet is sent).
+    #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+    #[serde(default)]
+    pub struct FakeDevice {
+        pub ip: String,
+        /// The TCP ports that answer (9100, 515, 631).
+        pub ports: Vec<u16>,
+        /// What it says it is (IPP's make and model when 631 answers, SNMP's sysDescr when `snmp`).
+        pub model: String,
+        pub snmp: bool,
+        /// Its hardware address ("1C:7D:22:A1:B2:C3").
+        pub mac: String,
     }
 
     /// The fake PC in its file.
@@ -4066,8 +5603,25 @@ pub mod seam {
         s.encode_utf16().collect()
     }
 
-    /// The file's state as one read of the spooler (`checkup::read_local`'s shape: a connection
-    /// keeps its listed fields only, no driver, no queue).
+    /// Every port of the fake PC: the file's own first, then the ones its printers' fields make
+    /// (a TCP/IP port to `host`, a WSD port to `wsd_ip`), each name once.
+    pub fn all_ports(w: &World) -> Vec<FakePort> {
+        let mut out: Vec<FakePort> = w.ports.clone();
+        for f in &w.printers {
+            if f.port.is_empty() || f.monitor.is_empty() || out.iter().any(|p| p.name.eq_ignore_ascii_case(&f.port)) {
+                continue;
+            }
+            out.push(FakePort { name: f.port.clone(), monitor: f.monitor.clone(), host: f.host.clone(), protocol: 1, port_number: 9100, queue: String::new(), snmp: f.snmp, community: if f.snmp { "public".into() } else { String::new() } });
+        }
+        out
+    }
+
+    fn tcp_of(p: &FakePort) -> Option<TcpConfig> {
+        (p.monitor == crate::ports::MONITOR_TCP).then(|| TcpConfig { host_name: p.host.clone(), protocol: p.protocol.max(1), port_number: if p.port_number == 0 { 9100 } else { p.port_number }, queue: p.queue.clone(), snmp: p.snmp, community: p.community.clone(), snmp_index: u32::from(p.snmp), ..TcpConfig::default() })
+    }
+
+    /// The file's state as one read of the spooler (`checkup::read_now`'s shape: a connection's
+    /// queue as its server would hand it over, no driver of its own).
     pub fn snapshot(w: &World) -> Snapshot {
         let spooler = match w.spooler.as_str() {
             "" | "running" => Spooler::Running,
@@ -4079,18 +5633,17 @@ pub mod seam {
             return Snapshot { spooler, list: List::NoSpooler, ..Snapshot::default() };
         }
         let mut snap = Snapshot { spooler, ..Snapshot::default() };
+        let ports = all_ports(w);
         let mut printers = Vec::new();
         for f in &w.printers {
             let name = units(&f.name);
             printers.push(Printer { name: name.clone(), port: f.port.clone(), driver: f.driver.clone(), server: f.server.clone(), status: f.status, attributes: f.attributes, jobs: f.jobs.len() as u32, default: f.default, connection: f.connection, read: Read::Ok, ..Printer::default() });
-            if !f.port.is_empty() && !f.monitor.is_empty() && !snap.ports.iter().any(|p: &Port| p.name.eq_ignore_ascii_case(&f.port)) {
-                let tcp = (f.monitor == crate::ports::MONITOR_TCP).then(|| TcpConfig { host_name: f.host.clone(), protocol: 1, port_number: 9100, ..TcpConfig::default() });
-                snap.ports.push(Port { name: f.port.clone(), monitor: f.monitor.clone(), description: String::new(), tcp, wsd: None });
+            if let Some(p) = ports.iter().find(|p| p.name.eq_ignore_ascii_case(&f.port))
+                && !snap.ports.iter().any(|x: &Port| x.name.eq_ignore_ascii_case(&p.name))
+            {
+                let wsd = (p.monitor == crate::ports::MONITOR_WSD).then(|| WsdDevice { ips: w.printers.iter().filter(|x| x.port.eq_ignore_ascii_case(&p.name)).filter_map(|x| x.wsd_ip.parse().ok()).collect(), mac: None, uuid: String::new(), ipp_url: None, present: true });
+                snap.ports.push(Port { name: p.name.clone(), monitor: p.monitor.clone(), description: String::new(), tcp: tcp_of(p), wsd });
             }
-            if f.connection {
-                continue;
-            }
-            snap.drivers.insert(name.clone(), Ok(crate::drivers::Driver { name: f.driver.clone(), ..crate::drivers::Driver::default() }));
             let jobs = f
                 .jobs
                 .iter()
@@ -4109,30 +5662,52 @@ pub mod seam {
                     mine: !w.user.is_empty() && j.owner.eq_ignore_ascii_case(&w.user),
                 })
                 .collect();
-            snap.queues.insert(name, Ok(jobs));
+            snap.queues.insert(name.clone(), Ok(jobs));
+            if f.connection {
+                continue;
+            }
+            snap.drivers.insert(name, Ok(crate::drivers::Driver { name: f.driver.clone(), ..crate::drivers::Driver::default() }));
         }
         snap.list = List::Printers(printers);
         snap
     }
 
-    /// A network that answers nothing and sends nothing.
-    pub struct NoNet;
+    /// A network that sends nothing: it answers from the file's `devices` only.
+    pub struct FileNet {
+        devices: Vec<FakeDevice>,
+    }
 
-    impl Net for NoNet {
-        fn ping(&self, _: IpAddr) -> Ping {
-            Ping::default()
+    impl FileNet {
+        fn device(&self, ip: IpAddr) -> Option<&FakeDevice> {
+            self.devices.iter().find(|d| d.ip.parse::<IpAddr>().ok() == Some(ip))
         }
-        fn connect(&self, _: SocketAddr, _: Duration) -> PortState {
-            PortState::Silent
+    }
+
+    impl Net for FileNet {
+        fn ping(&self, ip: IpAddr) -> Ping {
+            Ping { sent: 3, replies: if self.device(ip).is_some() { vec![900, 1000, 1100] } else { Vec::new() }, error: None }
         }
-        fn ipp(&self, _: SocketAddr, _: &str) -> crate::ipp::Outcome {
-            crate::ipp::Outcome::NoAnswer("the dev seam sends nothing".into())
+        fn connect(&self, a: SocketAddr, _: Duration) -> PortState {
+            match self.device(a.ip()) {
+                Some(d) if d.ports.contains(&a.port()) => PortState::Open,
+                Some(_) => PortState::Closed,
+                None => PortState::Silent,
+            }
         }
-        fn snmp(&self, _: SocketAddr, _: &str) -> crate::snmp::Outcome {
-            crate::snmp::Outcome::Silent
+        fn ipp(&self, a: SocketAddr, _: &str) -> crate::ipp::Outcome {
+            match self.device(a.ip()) {
+                Some(d) if d.ports.contains(&631) && !d.model.is_empty() => crate::ipp::Outcome::Answered(crate::ipp::Attrs { state: Some(3), make_model: Some(d.model.clone()), ..crate::ipp::Attrs::default() }),
+                _ => crate::ipp::Outcome::NoAnswer("the dev seam sends nothing".into()),
+            }
         }
-        fn arp(&self, _: Ipv4Addr) -> Option<Mac> {
-            None
+        fn snmp(&self, a: SocketAddr, _: &str) -> crate::snmp::Outcome {
+            match self.device(a.ip()) {
+                Some(d) if d.snmp => crate::snmp::Outcome::Answered(crate::snmp::Answer { descr: Some(d.model.clone()), status: Some(3), ..crate::snmp::Answer::default() }),
+                _ => crate::snmp::Outcome::Silent,
+            }
+        }
+        fn arp(&self, ip: Ipv4Addr) -> Option<Mac> {
+            self.device(IpAddr::V4(ip)).and_then(|d| crate::net::parse_mac(&d.mac))
         }
         fn resolve(&self, host: &str) -> Result<Vec<IpAddr>, String> {
             Err(format!("{host} was not looked up (the dev seam sends nothing)"))
@@ -4140,7 +5715,7 @@ pub mod seam {
     }
 
     fn now_s() -> i64 {
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64 / 1000)
     }
 
     impl Pc for FilePc {
@@ -4148,7 +5723,7 @@ pub mod seam {
             snapshot(&self.load())
         }
         fn net(&self) -> Arc<dyn Net> {
-            Arc::new(NoNet)
+            Arc::new(FileNet { devices: self.load().devices })
         }
         fn adapters(&self) -> Result<Vec<Adapter>, String> {
             let w = self.load();
@@ -4236,6 +5811,181 @@ pub mod seam {
             self.pause("after_change");
             r
         }
+        fn drivers(&self) -> Vec<String> {
+            self.load().drivers
+        }
+        fn admin_work(&self, job: Job, nonce: &[u8; 16], p: &Params) -> Vec<u8> {
+            self.pause("before_change");
+            self.change(|w| w.calls.push(serde_json::json!({ "call": "HelperJob", "job": job.name(), "in": "this process" })));
+            let r = crate::helper::work(&FileSpool { pc: self }, job, nonce, p);
+            self.pause("after_change");
+            r
+        }
+        fn record_put(&self, name: &str, value: &str) -> Result<(), u32> {
+            self.change(|w| {
+                if w.elevated != Some(true) {
+                    return Err(5);
+                }
+                w.hklm.insert(name.into(), value.into());
+                Ok(())
+            })
+        }
+        fn record_get(&self, name: &str) -> Result<Option<String>, u32> {
+            Ok(self.load().hklm.get(name).cloned())
+        }
+        fn record_drop(&self, name: &str) -> Result<(), u32> {
+            self.change(|w| {
+                if w.elevated != Some(true) {
+                    return Err(5);
+                }
+                w.hklm.remove(name);
+                Ok(())
+            })
+        }
+        fn record_names(&self) -> Result<Vec<String>, u32> {
+            Ok(self.load().hklm.keys().take(super::RECORDS_MAX).cloned().collect())
+        }
+        fn record_writable(&self) -> bool {
+            self.load().elevated == Some(true)
+        }
     }
 
+    /// The fake PC's state as the helper's jobs see a spooler (`helper::Spool`): what the real
+    /// job code (`helper::work`) reads and changes in a live check, each change recorded.
+    pub struct FileSpool<'a> {
+        pc: &'a FilePc,
+    }
+
+    impl FileSpool<'_> {
+        fn record(&self, w: &mut World, call: &str, what: serde_json::Value) {
+            w.calls.push(serde_json::json!({ "call": call, "what": what }));
+        }
+    }
+
+    impl Spool for FileSpool<'_> {
+        fn printers(&self) -> Result<Vec<Local>, u32> {
+            let w = self.pc.load();
+            if !snapshot(&w).spooler.running() {
+                return Err(1722);
+            }
+            Ok(w.printers.iter().map(|p| Local { name: units(&p.name), port: p.port.clone(), attributes: p.attributes, shared: p.connection }).collect())
+        }
+        fn ports(&self) -> Result<Vec<(String, String)>, u32> {
+            Ok(all_ports(&self.pc.load()).into_iter().map(|p| (p.name, p.monitor)).collect())
+        }
+        fn tcp_config(&self, port: &str) -> Option<TcpConfig> {
+            all_ports(&self.pc.load()).iter().find(|p| p.name.eq_ignore_ascii_case(port)).and_then(tcp_of)
+        }
+        fn drivers(&self) -> Vec<String> {
+            self.pc.load().drivers
+        }
+        fn add_port(&self, c: &PortConfig) -> Result<(), u32> {
+            self.pc.change(|w| {
+                w.ports.push(FakePort { name: c.name.clone(), monitor: crate::ports::MONITOR_TCP.into(), host: c.host.clone(), protocol: c.protocol, port_number: c.port_number, queue: c.queue.clone(), snmp: c.snmp, community: c.community.clone() });
+                self.record(w, "AddPort", serde_json::json!({ "port": c.name, "host": c.host }));
+                Ok(())
+            })
+        }
+        fn config_port(&self, c: &PortConfig) -> Result<(), u32> {
+            self.pc.change(|w| {
+                let mut all = all_ports(w);
+                let at = all.iter().position(|p| p.name.eq_ignore_ascii_case(&c.name)).ok_or(1796u32)?;
+                all[at] = FakePort { name: c.name.clone(), monitor: crate::ports::MONITOR_TCP.into(), host: c.host.clone(), protocol: c.protocol, port_number: c.port_number, queue: c.queue.clone(), snmp: c.snmp, community: c.community.clone() };
+                w.ports = all;
+                self.record(w, "ConfigurePort", serde_json::json!({ "port": c.name, "host": c.host, "snmp": c.snmp }));
+                Ok(())
+            })
+        }
+        fn set_port(&self, printer: &[u16], port: &str) -> Result<(), u32> {
+            self.pc.change(|w| {
+                // The ports the printers' fields made stay (a WSD port a switch leaves behind).
+                w.ports = all_ports(w);
+                let name = String::from_utf16_lossy(printer);
+                let p = w.printers.iter_mut().find(|p| p.name == name).ok_or(1801u32)?;
+                p.port = port.into();
+                self.record(w, "SetPrinterW", serde_json::json!({ "printer": name, "port": port }));
+                Ok(())
+            })
+        }
+        fn clear_attributes(&self, printer: &[u16], bits: u32) -> Result<(), u32> {
+            self.pc.change(|w| {
+                let name = String::from_utf16_lossy(printer);
+                let p = w.printers.iter_mut().find(|p| p.name == name).ok_or(1801u32)?;
+                p.attributes &= !bits;
+                self.record(w, "SetPrinterW", serde_json::json!({ "printer": name, "cleared": bits }));
+                Ok(())
+            })
+        }
+        fn add_printer(&self, name: &[u16], port: &str, driver: &str) -> Result<(), u32> {
+            self.pc.change(|w| {
+                w.ports = all_ports(w);
+                let name = String::from_utf16_lossy(name);
+                w.printers.push(FakePrinter { name: name.clone(), port: port.into(), driver: driver.into(), attributes: crate::printers::ATTR_LOCAL, ..FakePrinter::default() });
+                self.record(w, "AddPrinterW", serde_json::json!({ "printer": name, "port": port, "driver": driver }));
+                Ok(())
+            })
+        }
+        fn delete_printer(&self, name: &[u16]) -> Result<(), u32> {
+            self.pc.change(|w| {
+                w.ports = all_ports(w);
+                let name = String::from_utf16_lossy(name);
+                w.printers.retain(|p| p.name != name);
+                self.record(w, "DeletePrinter", serde_json::json!({ "printer": name }));
+                Ok(())
+            })
+        }
+        fn purge(&self, printer: &[u16]) -> Result<(), u32> {
+            self.pc.change(|w| {
+                let name = String::from_utf16_lossy(printer);
+                if let Some(p) = w.printers.iter_mut().find(|p| p.name == name) {
+                    p.jobs.clear();
+                }
+                self.record(w, "SetPrinterW", serde_json::json!({ "printer": name, "command": "PRINTER_CONTROL_PURGE" }));
+                Ok(())
+            })
+        }
+        fn job_count(&self, printer: &[u16]) -> Result<u32, u32> {
+            let name = String::from_utf16_lossy(printer);
+            Ok(self.pc.load().printers.iter().find(|p| p.name == name).map_or(0, |p| p.jobs.len() as u32))
+        }
+        fn spooler(&self) -> Spooler {
+            snapshot(&self.pc.load()).spooler
+        }
+        fn stop_spooler(&self, _: Duration, _stopped: &mut Vec<String>) -> Result<(), u32> {
+            self.pc.change(|w| {
+                w.spooler = "stopped".into();
+                self.record(w, "ControlService", serde_json::json!({ "service": "Spooler", "control": "stop" }));
+            });
+            // A kill test stops the exe here: the spooler is stopped and its restart still to come.
+            self.pc.pause("spooler_stopped");
+            Ok(())
+        }
+        fn wait_spooler_stopped(&self, _: Duration) -> Result<(), u32> {
+            if snapshot(&self.pc.load()).spooler.running() { Err(1053) } else { Ok(()) }
+        }
+        fn start_spooler(&self, _: Duration) -> Result<(), u32> {
+            self.pc.change(|w| {
+                w.spooler = "running".into();
+                self.record(w, "StartServiceW", serde_json::json!({ "service": "Spooler" }));
+            });
+            Ok(())
+        }
+        fn start_service(&self, _: &str, _: Duration) -> Result<(), u32> {
+            Err(1058)
+        }
+        fn set_auto_start(&self) -> Result<(), u32> {
+            self.pc.change(|w| {
+                w.spooler = "stopped".into();
+                self.record(w, "ChangeServiceConfigW", serde_json::json!({ "service": "Spooler", "start": "auto" }));
+            });
+            Ok(())
+        }
+        fn spool_files(&self) -> Result<crate::helper::SpoolFiles, u32> {
+            Ok(Vec::new())
+        }
+        fn delete_spool_file(&self, _: &str) -> Result<(), u32> {
+            Err(2)
+        }
+        fn pause(&self, _: Duration) {}
+    }
 }

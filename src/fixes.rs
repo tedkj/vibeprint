@@ -213,13 +213,53 @@ pub struct Plan0<'a> {
     pub device: &'a BTreeMap<String, String>,
 }
 
+/// Where a run writes its journal entries: the window's store (`journal::Store`, below, exactly as
+/// the window always wrote them), or VibePrint-cli.exe's writer under the journal's lock
+/// (`store_lock::update_locked`, never a store).
+pub trait Sink {
+    /// The pending entry `e` (its id already the one `next_id` gave from the entries read), before
+    /// the fix runs: `Ok(id)`, the id it is in the journal under (or will be, once a write held
+    /// back in memory goes through); `Err(words)`: not written, and the fix is not run.
+    fn first(&self, machine: &str, e: Entry, id_floor: u64) -> Result<u64, String>;
+    /// An outcome over its entry, or an undo's mark on the entry it undid.
+    fn put(&self, machine: &str, e: Entry);
+    /// The journal turned out garbled on the way (kept aside).
+    fn take_garbled(&self) -> bool;
+    /// The journal as it now is.
+    fn load(&self) -> Journal;
+}
+
+impl Sink for journal::Store {
+    fn first(&self, machine: &str, e: Entry, id_floor: u64) -> Result<u64, String> {
+        let fallback = e.id;
+        let (first, chosen) = journal::add_new(machine, e, id_floor);
+        if let Err(b) = self.change_unless_busy(first) {
+            return Err(self.blocked_words(b));
+        }
+        // Not written yet (it waits in memory): it keeps the id from the entries read, which its
+        // waiting change then uses too.
+        let _ = chosen.compare_exchange(0, fallback, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst);
+        Ok(chosen.load(std::sync::atomic::Ordering::SeqCst))
+    }
+    fn put(&self, machine: &str, e: Entry) {
+        let pc = machine.to_string();
+        self.change(Arc::new(move |jj: &mut Journal| jj.put(&pc, e.clone())));
+    }
+    fn take_garbled(&self) -> bool {
+        crate::prefs::Store::take_garbled(self)
+    }
+    fn load(&self) -> Journal {
+        crate::prefs::Store::load(self)
+    }
+}
+
 /// Everything a run needs.
 pub struct Run<'a> {
     pub sys: &'a dyn System,
     pub plan: &'a Plan0<'a>,
     pub hwnd: isize,
     pub stop: &'a AtomicBool,
-    pub journal: Option<&'a journal::Store>,
+    pub journal: Option<&'a dyn Sink>,
     pub machine: &'a str,
     pub entries: &'a [Entry],
     pub now: i64,
@@ -389,8 +429,7 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
             e.owner = None;
         }
         if let Some(j) = r.journal {
-            let pc = r.machine.to_string();
-            j.change(Arc::new(move |jj: &mut Journal| jj.put(&pc, e.clone())));
+            j.put(r.machine, e);
         }
     };
     // The pending entry is on disk before the fix runs, or the fix is not run: while the
@@ -399,14 +438,10 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
     // (a read-only stick, a file unreadable now) keeps the entry in memory, as always.
     entry.id = journal::next_id(r.entries, id_floor);
     if let Some(j) = r.journal {
-        let (first, chosen) = journal::add_new(r.machine, entry.clone(), id_floor);
-        if let Err(b) = j.change_unless_busy(first) {
-            return (FixOutcome::NotDone(format!("Not done: journal.json could not be written first ({}). Try again.", j.blocked_words(b))), None, false, None);
+        match j.first(r.machine, entry.clone(), id_floor) {
+            Ok(id) => entry.id = id,
+            Err(words) => return (FixOutcome::NotDone(format!("Not done: journal.json could not be written first ({words}). Try again.")), None, false, None),
         }
-        // Not written yet (it waits in memory): it keeps the id from the entries read, which its
-        // waiting change then uses too.
-        let _ = chosen.compare_exchange(0, entry.id, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst);
-        entry.id = chosen.load(std::sync::atomic::Ordering::SeqCst);
     }
     // Do it.
     let helper = |job: Job, p: Params| {

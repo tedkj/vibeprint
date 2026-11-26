@@ -1336,7 +1336,7 @@ impl App {
         self.bg(move |send| {
             let kind = plan.kind.clone();
             let printer = plan.printer.clone();
-            let (outcome, wrote, garbled, snap) = crate::fixes::run(&crate::fixes::Run { sys: sys.as_ref(), plan: &crate::fixes::Plan0 { kind: &plan.kind, printer: plan.printer.as_deref(), port: &plan.port, old_address: &plan.old_address, device: &plan.device }, hwnd, stop: &stop, journal: journal.as_ref(), machine: &machine, entries: &entries, now, pc: &pc, when: &when, shown_silent });
+            let (outcome, wrote, garbled, snap) = crate::fixes::run(&crate::fixes::Run { sys: sys.as_ref(), plan: &crate::fixes::Plan0 { kind: &plan.kind, printer: plan.printer.as_deref(), port: &plan.port, old_address: &plan.old_address, device: &plan.device }, hwnd, stop: &stop, journal: journal.as_ref().map(|j| j as &dyn crate::fixes::Sink), machine: &machine, entries: &entries, now, pc: &pc, when: &when, shown_silent });
             // The fix's own read after is what the window shows (AUDIT-1 PRINT-13).
             send(Msg::Fixed { seq, kind, printer, outcome, journal: wrote, garbled, snap: Box::new(snap) });
         });

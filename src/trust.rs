@@ -114,6 +114,18 @@ pub fn sha256_file(path: &Path) -> Hash {
     }
 }
 
+/// Bytes' SHA-256 in lower-case hex (the command line binds a plan's exact file in the
+/// administrator-only record store by it); None when Windows' SHA-256 is not available.
+pub fn sha256_bytes(data: &[u8]) -> Option<String> {
+    let mut h = Sha256::new()?;
+    for part in data.chunks(64 * 1024) {
+        if !h.update(part) {
+            return None;
+        }
+    }
+    h.finish().map(|d| d.iter().map(|b| format!("{b:02x}")).collect())
+}
+
 /// BCrypt's SHA-256 on its pseudo-handle (no provider to open or close).
 struct Sha256(windows_sys::Win32::Security::Cryptography::BCRYPT_HASH_HANDLE);
 
