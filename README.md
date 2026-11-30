@@ -115,7 +115,12 @@ listens. No option takes an SNMP community, a password or a key. The commands th
 one at a time on the PC, one `find` a minute, a `status` that asks the printers every 10 s, one
 `probe` of an address every 5 s (`busy`, `too_soon` with `retry_after_ms`). Those pacing records,
 the test page's own, the saved plans (kept 30 days) and the background copies' run files (`runs`,
-kept 30 days) are the command line's own files, in VibePrint's data folder.
+kept 30 days) are the command line's own files, in VibePrint's data folder (Local AppData; the
+command line never reads the settings folder in Roaming AppData, so Roaming redirected to a server
+alone changes nothing). When the data folder is kept on a server, it is never opened:
+`status --no-probe` still answers, without the window's journal (`journal_state` `not_read`), and
+so does `drivers`; the commands that read the journal or keep a record there answer
+`profile_off_pc` (a `status` that asks the network names `--no-probe` in `error.items`).
 
 Private values stay private: hardware addresses are masked to their maker part
 (`1C:7D:22:xx:xx:xx`, the maker named from those three bytes alone), and job documents, their

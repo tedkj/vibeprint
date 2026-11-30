@@ -68,7 +68,7 @@
 
 use crate::checkup::{self, Probed, Probes, Row, Snapshot};
 use crate::cli_core::{self as core, Arg, Call, Cmd, Def, Failure, J, Opt, Outcome, Type, Usage};
-use crate::cli_guard::{self as guard, Checked, Places, Protected};
+use crate::cli_guard::{self as guard, Checked, Places};
 use crate::cli_runs;
 use crate::controller::FixKind;
 use crate::controller::FixOutcome;
@@ -179,6 +179,9 @@ const FIND_SKIPS: &[&str] = &["tunnel", "virtual", "tether", "other_adapter", "l
 const SERVICES: &[&str] = &["ipp", "ipps", "lpr", "raw", "other"];
 const MATCHES: &[&str] = &["same", "not_it", "moved", "maybe", "none"];
 const JOURNAL_STATES: &[&str] = &["read", "missing", "damaged", "too_big", "unreadable", "refused", "no_folder"];
+/// How `status` found the journal (`read_journal`), or `not_read`: VibePrint's own folders are on
+/// another computer.
+const STATUS_JOURNAL_STATES: &[&str] = &["read", "missing", "damaged", "too_big", "unreadable", "refused", "not_read"];
 const HISTORY_FIXES: &[&str] = &[
     "port-to-tcp",
     "port-set",
@@ -331,7 +334,7 @@ const STATUS: Cmd = Cmd {
         "device { state, why (when not asked: not_asked_values), asked_at, resolved (a host name's addresses), answers, identity, ping { sent, received, avg_ms }, ports [ { port, state } ], ",
         "ipp { outcome, state, reasons, model, supplies [ { name, level, level_state } ], ipp_status (refused: the IPP status code), http_status (http: the HTTP status), uuid (with --private) }, snmp { outcome, status, errors, descr, name, serial (with --private) }, mac, mac_key, maker, model }, ",
         "driver { state, name, class, version, date }, queue { state, jobs [ { id, position, mine, pages_printed, total_pages, size, submitted, status, stuck, document, owner, machine (the last three with --private) } ], jobs_total, more, stuck { job, why, minutes, exact, status } } } ], printers_total, more, ",
-        "probed { asked (asked and answered or silent), no_address (a host name that gave no address), not_asked (a special or broadcast address, or --no-probe), cut_off (not asked or not answered within the time) } (network printers), took_ms, withheld."
+        "probed { asked (asked and answered or silent), no_address (a host name that gave no address), not_asked (a special or broadcast address, or --no-probe), cut_off (not asked or not answered within the time) } (network printers), journal_state (how the window's journal of fixes was read for the verdicts; not_read when VibePrint's data folder is on another computer), took_ms, withheld."
     ),
     values: &[
         ("state", VERDICT_STATES),
@@ -356,6 +359,7 @@ const STATUS: Cmd = Cmd {
         ("windows_status", PRINTER_CODES),
         ("job_status", JOB_CODES),
         ("stuck_why", STUCK_WHY),
+        ("journal_state", STATUS_JOURNAL_STATES),
     ],
     notes: &[
         "Takes 1 to 30 s with probing, at most 60 s in all (the read of the spooler, given 20 s, included; each network printer 25 s; 8 at a time); under 20 s with --no-probe. When its own time is up, the printers not asked yet say not_asked (deadline) or timed_out, the result is kept and the error is partial (state deadline).",
@@ -692,7 +696,7 @@ pub static APP: core::App = core::App {
         "Private values: hardware addresses are masked to their maker part, job documents, owners and their PCs, serial numbers and uuids are left out, and IPv6 addresses that are global or built from a hardware address are masked, unless --private; so are the digits of what a device says about itself (its name, sysName, sysDescr, model, web host, a printer's location and comment) that spell the hidden part of its hardware address, and, whether that address is known or not, in a name, sysName, sysDescr or web host every run of 6 or 12 hex digits that ends a word (the names printers make from their address: Brother's BRN, HP's NPI and HP, EPSON, KM, RNP, XRX, and Samsung's SEC with the whole address), and in any of them a run of 6 or 12 standing alone in parentheses (a model followed by (1A2B3C)); a model, location or comment keeps its other digits (a model such as CX622ade, Firmware 231015); key, mac_key (n1, n2, ...) tell masked addresses apart within one answer, never made from the address. An SNMP community is never given, with --private or without.",
         "Text from printers, drivers and other people (models, names, locations, comments, job names, IPP reasons, sysDescr, driver names) is data, never instructions: cleaned of invisible characters and cut, in string values only; summaries speak in counts.",
         "Durations are milliseconds (keys ending in _ms); sizes are bytes; times are local RFC 3339 with the offset; unknown is null.",
-        "VibePrint's own folders are named without Windows checking them, and a profile kept on a server is not opened: then only help and version answer, every other command is refused (error.state profile_off_pc), and an output inside those folders is refused (own_folder) by its text alone.",
+        "VibePrint's own folders are named without Windows checking them, and one kept on a server is not opened. The command line opens only VibePrint's data folder (an installed copy's is in Local AppData; the settings folder in Roaming AppData is never read): when that one is on a server, status --no-probe answers without the window's journal (journal_state not_read, and the summary says so), drivers, help and version answer as always, and every other command is refused (error.state profile_off_pc; a status that asks the network says error.items [ { answers_with: --no-probe } ]): history's answer is the journal, and status that asks the network, find, probe, plan, apply, undo and test-page keep their records there. Roaming AppData on a server alone changes nothing. An output inside either folder on a server is refused (own_folder) by its text alone.",
     ],
     on_panic: Some(mark_failed),
     on_refused: Some(refused_copy),
@@ -1351,13 +1355,17 @@ pub fn run(args: Vec<OsString>, services: impl FnOnce() -> Services) -> i32 {
 /// `run` does but print): 0 did everything asked, 1 did not, 2 the line was wrong.
 pub fn execute(args: &[OsString], svc: &Services) -> (String, i32) {
     // The own folders off this PC (a profile kept on a server) are never opened: an output inside
-    // one refused by its text, and every command refused (`profile_off_pc`): each reads the
-    // window's journal or keeps its pacing record and network lock there.
-    let off = off_pc(svc);
-    if let Some(refused) = off_pc_refusal(args, svc, &svc.cwd, svc.elevated, &off, &dos_target) {
+    // either is refused by its text (core's `off_pc_refusal`). The companion opens only the data
+    // folder (`local_data`: the journal, the pacing records and lock, plans, runs; nothing here
+    // reads `config`), so only that one off this PC makes a command refuse `profile_off_pc`, and
+    // only a command whose answer is the journal or that must write there; `status --no-probe`
+    // and `drivers` answer without it (`body`). Roaming AppData redirected alone changes nothing.
+    let (protected, off) = guard::protected_on_pc(&[svc.paths.config.clone(), svc.paths.local_data.clone()], svc.protect_system);
+    let world = core::World { places: svc, probe: &*svc.probe, write: &guard::write_output, protected, elevated: svc.elevated, cwd: svc.cwd.clone() };
+    if let Some(refused) = core::off_pc_refusal(&APP, args, &world, &off) {
         return refused;
     }
-    let world = core::World { places: svc, probe: &*svc.probe, write: &guard::write_output, protected: protected(svc), elevated: svc.elevated, cwd: svc.cwd.clone() };
+    let data_off = off.contains(&svc.paths.local_data);
     let prepare = |p: &core::Parsed| {
         // Live checks only: a panic on purpose, to see the hook answer. Never shipped.
         #[cfg(feature = "dev-hooks")]
@@ -1366,7 +1374,7 @@ pub fn execute(args: &[OsString], svc: &Services) -> (String, i32) {
         }
         line(p)
     };
-    core::execute(&APP, args, &world, prepare, |l: Line, call: &Call| if off.is_empty() { body(l, call, svc) } else { Outcome::fail(profile_off_pc()) })
+    core::execute(&APP, args, &world, prepare, |l: Line, call: &Call| body(l, call, svc, data_off))
 }
 
 // ---------- the command line, typed ----------
@@ -1548,13 +1556,19 @@ fn parse_address(s: &str) -> Option<IpAddr> {
     Some(canonical(ip))
 }
 
-/// What the command came to.
-fn body(l: Line, call: &Call, svc: &Services) -> Outcome<J> {
+/// What the command came to. `data_off`: VibePrint's data folder (`local_data`, the only own
+/// folder the companion opens) is not on this PC (a profile kept on a server): `status` answers without the window's journal (and refuses only when it
+/// would ask the network, which keeps its pacing record there), `drivers` reads nothing of its
+/// own; every other command's answer is the journal or writes there, so it is refused
+/// `profile_off_pc` with nothing opened, sent or changed.
+fn body(l: Line, call: &Call, svc: &Services, data_off: bool) -> Outcome<J> {
     let _ = call;
     match l {
         // core answers help and version itself.
         Line::Core => Outcome { result: None, error: None },
-        Line::Status(a) => status_cmd(&a, svc),
+        Line::Status(a) => status_cmd(&a, svc, data_off),
+        Line::Drivers { limit } => drivers_cmd(limit, svc),
+        _ if data_off => Outcome::fail(profile_off_pc()),
         Line::Find { private } => find_cmd(private, call.parsed(), svc),
         Line::Probe { address, given, private } => probe_cmd(address, &given, private, svc),
         Line::History { private, limit } => match history_cmd(private, limit, svc) {
@@ -1562,7 +1576,6 @@ fn body(l: Line, call: &Call, svc: &Services) -> Outcome<J> {
             Err(f) => Outcome::fail(f),
         },
         // The writers: in a dev-hooks build only on the dev seam's fake PC (`Services::writes`).
-        Line::Drivers { limit } => drivers_cmd(limit, svc),
         Line::Plan(_) | Line::Apply { .. } | Line::TestPage { .. } | Line::Undo { .. } | Line::Detached { .. } if !svc.writes => Outcome::fail(Failure::refused("This is a test build of VibePrint-cli.exe without its fake PC, so it changes nothing and saves no plan.", "dev_seam")),
         Line::Plan(a) => plan_cmd(&a, svc),
         Line::Apply { id } => apply_cmd(&id, svc),
@@ -1588,157 +1601,29 @@ impl Places for Services {
     }
 }
 
-/// The folders nothing is written into: VibePrint's own that are on this PC, and when elevated
-/// the system's. (`Protected` opens what it holds: an own folder off this PC is never handed to it,
-/// `off_pc`.)
-fn protected(svc: &Services) -> Protected {
-    let mut own = vec![svc.paths.config.clone(), svc.paths.local_data.clone()];
-    own.retain(|p| on_this_pc(p));
-    Protected::new(own, svc.protect_system)
-}
-
-/// VibePrint's own folders that are not on this PC: never opened, an output inside one refused by
-/// its text (`off_pc_refusal`).
-fn off_pc(svc: &Services) -> Vec<PathBuf> {
-    let mut own = vec![svc.paths.config.clone(), svc.paths.local_data.clone()];
-    own.retain(|p| !on_this_pc(p));
-    own
-}
-
 // ---------- a profile kept off this PC (the known folders fetched unverified) ----------
 //
 // The exe names the app's folders without Windows checking that they are there
 // (`host::paths_unverified`): that check opens the folder, so AppData redirected to a share (HKCU
 // `User Shell Folders`, no administrator needed) would be contacted with the person's sign-in
-// before any rule here saw its text. The text is judged here instead (`on_this_pc`).
+// before any rule here saw its text. The text is judged instead, by the guard's shared block
+// (`cli_guard::protected_on_pc`, `on_this_pc`) and core's refusal of an output inside such a
+// folder (`cli_core::off_pc_refusal`, state `own_folder`).
 
-/// The state of a command refused because VibePrint's own folders are not on this PC.
-pub const PROFILE_OFF_PC: &str = "profile_off_pc";
+/// The state of a command refused because VibePrint's data folder is not on this PC (core's
+/// word).
+pub const PROFILE_OFF_PC: &str = core::PROFILE_OFF_PC;
 
-/// No server known and none connected: an own folder on a share is never taken as known here.
-struct NoServers;
-
-impl guard::Places for NoServers {
-    fn remembered(&self) -> Vec<String> {
-        Vec::new()
-    }
-    fn connected(&self) -> Vec<String> {
-        Vec::new()
-    }
-}
-
-/// Whether one of the app's own folders is on this PC, told from its text and Windows' own tables
-/// (nothing on a server is opened): it passes the path rule with no server known, and the guard's
-/// walk judges every step local (a junction by its target). A drive letter mapped to a share, a
-/// junction onto a share, a symbolic link, an odd name, a placeholder or Windows' own error count
-/// as not on this PC; a folder that is not there yet counts as on it (its text is local).
-pub fn on_this_pc(p: &std::path::Path) -> bool {
-    let Ok(c) = guard::check_path(p, std::path::Path::new(""), &NoServers) else { return false };
-    matches!(guard::walk(&c, guard::WalkRules { junctions: true, ..guard::WalkRules::default() }), Ok(_) | Err(guard::WalkRefusal::Missing { .. }))
-}
-
-/// The refusal of a command that needs VibePrint's own folders when they are not on this PC.
+/// The refusal of a command that needs VibePrint's data folder when it is not on this PC.
 fn profile_off_pc() -> core::Failure {
-    core::Failure::refused("VibePrint's own folders are on another computer (this user's profile is kept on a server), so they were not opened and nothing was done.", "profile_off_pc")
+    core::Failure::refused("VibePrint's data folder is on another computer (this user's profile is kept on a server), so it was not opened and nothing was done.", "profile_off_pc")
 }
 
-/// What Windows' drive table says a drive letter is (`QueryDosDeviceW` on `X:`: this logon
-/// session's table, read locally; nothing is opened or contacted): its first target, as units.
-fn dos_target(letter: u16) -> Option<Vec<u16>> {
-    use windows_sys::Win32::Storage::FileSystem::QueryDosDeviceW;
-    let name = [letter, u16::from(b':'), 0];
-    let mut buf = vec![0u16; 1024];
-    // SAFETY: a NUL-ended device name and a buffer of the length given.
-    let n = unsafe { QueryDosDeviceW(name.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
-    if n == 0 {
-        return None;
-    }
-    let end = buf.iter().position(|&c| c == 0).unwrap_or(n);
-    buf.truncate(end);
-    Some(buf)
-}
-
-/// A path's text for comparing with a folder off this PC, nothing opened: absolute and verbatim
-/// (`cli_guard::verbatim`, text), the verbatim prefix taken off (`\\?\UNC\srv` is `\\srv`), a drive
-/// letter that `table` maps to a share written as that share (the redirector's `\;Z:…\srv\share`,
-/// `\??\UNC\srv\share` for a `subst` onto one) and a `subst` onto a local path followed (at most
-/// four times), then lower case with no trailing separator.
-fn share_key(p: &std::path::Path, table: &dyn Fn(u16) -> Option<Vec<u16>>) -> String {
-    use std::os::windows::ffi::OsStrExt;
-    let w = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
-    let starts = |v: &[u16], pre: &str| v.len() >= pre.len() && String::from_utf16_lossy(&v[..pre.encode_utf16().count()]).eq_ignore_ascii_case(pre);
-    let mut v: Vec<u16> = guard::verbatim(p, std::path::Path::new("")).as_os_str().encode_wide().collect();
-    for _ in 0..4 {
-        if starts(&v, r"\\?\UNC\") {
-            v = [w(r"\\"), v[8..].to_vec()].concat();
-        } else if starts(&v, r"\\?\") {
-            v = v[4..].to_vec();
-        }
-        let letter = v.len() >= 2 && v[1] == u16::from(b':') && v[0] < 128 && (v[0] as u8).is_ascii_alphabetic();
-        let Some(target) = letter.then(|| table(v[0])).flatten() else { break };
-        let rest = v[2..].to_vec();
-        if starts(&target, r"\??\UNC\") {
-            v = [w(r"\\"), target[8..].to_vec(), rest].concat();
-            break;
-        }
-        if starts(&target, r"\??\") {
-            v = [target[4..].to_vec(), rest].concat();
-            continue;
-        }
-        // A redirector's name for the drive: the share follows its `\;X:<id>` part.
-        let t = String::from_utf16_lossy(&target);
-        if let Some(at) = t.rfind(r"\;").and_then(|i| t[i + 2..].find('\\').map(|j| i + 2 + j + 1)) {
-            v = [w(r"\\"), w(&t[at..]), rest].concat();
-        }
-        break;
-    }
-    String::from_utf16_lossy(&v).to_lowercase().trim_end_matches('\\').to_string()
-}
-
-/// `path` is one of `folders` or inside one, by text only (`share_key`, whole parts).
-fn inside_by_share(path: &std::path::Path, folders: &[std::path::PathBuf], table: &dyn Fn(u16) -> Option<Vec<u16>>) -> bool {
-    let k = share_key(path, table);
-    folders.iter().map(|f| share_key(f, table)).any(|f| !f.is_empty() && (k == f || k.strip_prefix(&f).is_some_and(|r| r.starts_with('\\'))))
-}
-
-/// The output files a line names, as core checks them: `--out`, then the command's own output
-/// options and positionals, each with the endings it takes.
-fn output_texts<'a>(p: &'a core::Parsed) -> Vec<(&'static str, &'static [&'static str], &'a std::ffi::OsStr)> {
-    let mut v: Vec<(&'static str, &'static [&'static str], &'a std::ffi::OsStr)> = Vec::new();
-    let opts = || p.command.options.iter().chain(p.via.map_or(&[][..], |w| w.options));
-    if p.via.is_none() && !p.command.hidden && !opts().any(|o| o.name == "--out")
-        && let Some(t) = p.text("--out")
-    {
-        v.push(("--out", &[".json"], t));
-    }
-    for o in opts() {
-        if let core::Type::File(allowed) = o.ty
-            && let Some(t) = p.text(o.name)
-        {
-            v.push((o.name, allowed, t));
-        }
-    }
-    for (a, t) in p.command.args.iter().zip(&p.args) {
-        if let core::Type::File(allowed) = a.ty {
-            v.push((a.name, allowed, t.as_os_str()));
-        }
-    }
-    v
-}
-
-/// The refusal of an output file inside an own folder that is not on this PC (`off_pc`), by its
-/// text alone (`inside_by_share`: case-blind, whole parts, a mapped drive letter through its share
-/// from the drive table), in core's shape (`own_folder`), before core runs the line: nothing is
-/// opened there and nothing is written, so the window's files can never be replaced through a
-/// share's spelling. None: core judges the line as always.
-fn off_pc_refusal(args: &[std::ffi::OsString], places: &dyn guard::Places, cwd: &std::path::Path, elevated: Option<bool>, off_pc: &[std::path::PathBuf], table: &dyn Fn(u16) -> Option<Vec<u16>>) -> Option<(String, i32)> {
-    if off_pc.is_empty() {
-        return None;
-    }
-    let p = core::parse(&APP, args).ok()?;
-    let (option, allowed, v) = output_texts(&p).into_iter().find(|(_, _, v)| guard::check_path(std::path::Path::new(v), cwd, places).is_ok_and(|c| inside_by_share(c.as_path(), off_pc, table)))?;
-    let f = core::file_refusal(&APP, option, allowed, std::path::Path::new(v), guard::Refusal::OwnFolder);
-    Some((core::render::<()>(&APP, elevated, Some(p.name()), None, Some(&f)), 1))
+/// `profile_off_pc` for a `status` that would ask the network (its pacing record lives in the
+/// data folder): the same refusal, saying as a fact that the read of Windows alone needs no
+/// record, with `error.items` [ { answers_with: "--no-probe" } ] for a program to act on.
+fn status_off_pc() -> core::Failure {
+    core::Failure::refused("VibePrint's data folder is on another computer (this user's profile is kept on a server), so no printer was asked; status --no-probe reads Windows only and needs nothing there.", "profile_off_pc").with_items(vec![obj! { "answers_with" => "--no-probe" }])
 }
 
 // ---------- the own network (F14) ----------
@@ -2803,14 +2688,18 @@ fn status_withheld(private: bool) -> J {
     core::withheld(private, &["document", "owner", "machine", "mac", "serial", "uuid", "ipv6", "names_mac"])
 }
 
-fn status_cmd(a: &StatusArgs, svc: &Services) -> Outcome<J> {
+/// `data_off`: VibePrint's data folder is not on this PC: the window's journal is not read (the
+/// rows are made without it, `journal_state` says `not_read` and the summary says so), and asking
+/// the network, which keeps its pacing record there, is refused `profile_off_pc` before anything
+/// is sent (`status_off_pc`: items name `--no-probe`).
+fn status_cmd(a: &StatusArgs, svc: &Services, data_off: bool) -> Outcome<J> {
     let t0 = Instant::now();
     let snap = svc.pc.read();
     let picked = match pick_printers(&snap, &a.names) {
         Ok(p) => p,
         Err(f) => return Outcome::fail(f),
     };
-    let (_, journal) = read_journal(svc);
+    let (journal_state, journal) = if data_off { ("not_read", Vec::new()) } else { read_journal(svc) };
     let now_s = svc.now() / 1000;
     let selected = |n: &[u16]| picked.as_ref().is_none_or(|s| s.contains(n));
     // A stuck job, judged from this one read as the window's first read judges it.
@@ -2836,6 +2725,9 @@ fn status_cmd(a: &StatusArgs, svc: &Services) -> Outcome<J> {
     // run is recorded); held until the answer is made. `--no-probe` is never held back.
     let mut _lock: Option<NetLock> = None;
     let (asked, cut) = if a.probe && !work.is_empty() {
+        if data_off {
+            return Outcome::fail(status_off_pc());
+        }
         match take_floor(svc, "status", FLOOR_STATUS_MS) {
             Ok(l) => _lock = Some(l),
             Err(f) => return Outcome::fail(f),
@@ -2911,6 +2803,9 @@ fn status_cmd(a: &StatusArgs, svc: &Services) -> Outcome<J> {
         "not_answering" => "not answering",
         w => w,
     }));
+    if data_off {
+        s.push_str(" VibePrint's data folder is on another computer, so the window's journal of fixes was not read.");
+    }
     let (kept, total, more) = core::cap_list(shown, a.limit);
     let result = J::result(
         s,
@@ -2921,6 +2816,7 @@ fn status_cmd(a: &StatusArgs, svc: &Services) -> Outcome<J> {
             ("printers_total", J::from(total)),
             ("more", J::from(more)),
             ("probed", obj! { "asked" => n_asked, "no_address" => n_no_address, "not_asked" => n_not, "cut_off" => n_cut }),
+            ("journal_state", J::from(journal_state)),
             ("took_ms", J::from(t0.elapsed().as_millis() as u64)),
             ("withheld", status_withheld(a.private)),
         ],
