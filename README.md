@@ -192,8 +192,7 @@ You need a current stable Rust toolchain on Windows (the MSVC target).
 cargo build --release --locked
 ```
 
-The app is then at `target\release\vibeprint.exe`. `vendor/` holds Slint's `i-slint-core` with
-one small repaint fix; `vendor/README.md` says what changed and why.
+The app is then at `target\release\vibeprint.exe`.
 
 ### Building the installer
 
