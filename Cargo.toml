@@ -1,6 +1,6 @@
 [package]
 name = "vibeprint"
-version = "0.2.0-preview"
+version = "0.2.1-preview"
 description = "VibePrint: A printer doctor: each printer's real state, and the usual fixes done properly, each shown before it runs."
 authors = ["Ted K. Johansen"]
 license = "AGPL-3.0-only"
