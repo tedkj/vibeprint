@@ -1,7 +1,8 @@
 //! The admin steps, in a short-lived helper (the VibeLink pattern; SPEC section 5). The app never
 //! runs elevated. It creates a named pipe first (`\\.\pipe\vibeprint-<128-bit random>`, one
 //! instance, first instance only, remote clients rejected, a DACL for the current user's SID
-//! only), then relaunches its own exe from its final path with `ShellExecuteExW` verb `runas`:
+//! and elevated Administrators: an administrator's password typed at the prompt runs the helper
+//! as that administrator), then relaunches its own exe from its final path with `ShellExecuteExW` verb `runas`:
 //! `VibePrint.exe --helper <job> <pipe>` (one UAC prompt; declining changes nothing). The client
 //! must be that very process (`GetNamedPipeClientProcessId` against the PID ShellExecuteEx
 //! returned) running this very exe (`QueryFullProcessImageNameW`, compared by file identity); the
@@ -1248,14 +1249,19 @@ mod sys {
         ok && e.TokenIsElevated != 0
     }
 
-    /// A security descriptor whose DACL allows only the current user (read and write).
-    struct UserOnly {
+    /// A security descriptor whose DACL allows the current user and elevated Administrators (read
+    /// and write). The Administrators entry matches only an elevated token: when a standard user
+    /// types an administrator's password at the Windows prompt, the helper runs as that
+    /// administrator and must still reach the pipe. Who may open the pipe is not the gate: the app
+    /// takes as its client only the process it launched, running this very exe (`serve`).
+    struct UserAndAdmins {
         _token_user: Vec<u64>,
+        _admins: Vec<u64>,
         _acl: Vec<u64>,
         sd: Box<SECURITY_DESCRIPTOR>,
     }
 
-    fn user_only() -> Option<UserOnly> {
+    fn user_and_admins() -> Option<UserAndAdmins> {
         let mut tok: HANDLE = std::ptr::null_mut();
         // SAFETY: the current process's token, query only; closed below.
         if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok) } == 0 {
@@ -1271,13 +1277,24 @@ mod sys {
         }
         // SAFETY: the buffer holds a TOKEN_USER written by the call above.
         let sid = unsafe { (*(tu.as_ptr() as *const TOKEN_USER)).User.Sid };
+        // SAFETY: `sid` points into `tu`, a TOKEN_USER the call above filled.
         let sid_len = unsafe { GetLengthSid(sid) } as usize;
-        let acl_len = size_of::<ACL>() + size_of::<ACCESS_ALLOWED_ACE>() + sid_len;
+        let mut admins = vec![0u64; (SECURITY_MAX_SID_SIZE as usize).div_ceil(8)];
+        let mut admins_len = SECURITY_MAX_SID_SIZE;
+        // SAFETY: a buffer of SECURITY_MAX_SID_SIZE bytes for the well-known SID, its size given.
+        if unsafe { CreateWellKnownSid(WinBuiltinAdministratorsSid, std::ptr::null_mut(), admins.as_mut_ptr().cast(), &mut admins_len) } == 0 {
+            return None;
+        }
+        let acl_len = size_of::<ACL>() + 2 * size_of::<ACCESS_ALLOWED_ACE>() + sid_len + admins_len as usize;
         let mut acl = vec![0u64; acl_len.div_ceil(8)];
         let pacl = acl.as_mut_ptr() as *mut ACL;
-        // SAFETY: an ACL buffer of `acl_len` bytes; one ACE for the user's SID.
+        // SAFETY: an ACL buffer of `acl_len` bytes, room for two ACEs: the user's SID and
+        // Administrators', both valid SIDs in buffers that outlive the call.
         unsafe {
-            if InitializeAcl(pacl, acl_len as u32, ACL_REVISION) == 0 || AddAccessAllowedAce(pacl, ACL_REVISION, GENERIC_READ | GENERIC_WRITE, sid) == 0 {
+            if InitializeAcl(pacl, acl_len as u32, ACL_REVISION) == 0
+                || AddAccessAllowedAce(pacl, ACL_REVISION, GENERIC_READ | GENERIC_WRITE, sid) == 0
+                || AddAccessAllowedAce(pacl, ACL_REVISION, GENERIC_READ | GENERIC_WRITE, admins.as_mut_ptr().cast()) == 0
+            {
                 return None;
             }
         }
@@ -1289,10 +1306,11 @@ mod sys {
                 return None;
             }
         }
-        Some(UserOnly { _token_user: tu, _acl: acl, sd })
+        Some(UserAndAdmins { _token_user: tu, _admins: admins, _acl: acl, sd })
     }
 
-    /// The app's end of the pipe: one instance, overlapped, user-only, no remote clients.
+    /// The app's end of the pipe: one instance, overlapped, the user and elevated Administrators
+    /// only, no remote clients.
     pub struct Server {
         pub h: HANDLE,
         pub name: String,
@@ -1311,7 +1329,7 @@ mod sys {
     pub fn create() -> Result<Server, String> {
         let r = random16().ok_or("no random numbers from the system")?;
         let name = pipe_name(&r);
-        let sec = user_only().ok_or("the pipe's access rules could not be made")?;
+        let sec = user_and_admins().ok_or("the pipe's access rules could not be made")?;
         let sa = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: (&*sec.sd as *const SECURITY_DESCRIPTOR) as *mut _, bInheritHandle: 0 };
         let w = crate::host::wide(&name);
         // SAFETY: a NUL-terminated name and attributes that live through the call.
@@ -1449,6 +1467,13 @@ mod sys {
     /// Wait for the helper (`pid`, started as `process`) to connect until `deadline`, check it
     /// is that process running this exe, send the request, then read what it says until it is
     /// done, refuses, fails, goes away, or passes its hard limit.
+    /// The exit code of a process that has ended; None when Windows does not say.
+    fn exit_code(process: HANDLE) -> Option<u32> {
+        let mut code = 0u32;
+        // SAFETY: the helper's process handle, still held by the caller; an out value.
+        (unsafe { GetExitCodeProcess(process, &mut code) } != 0).then_some(code)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn serve(server: &Server, process: HANDLE, pid: u32, job: Job, p: &Params, nonce: [u8; 16], deadline: Instant, stop: &AtomicBool) -> Outcome {
         let ev = event();
@@ -1464,7 +1489,7 @@ mod sys {
                 End::Done(_) => {}
                 End::Deadline => return Outcome::NeverConnected("the helper did not connect within 2 minutes".into()),
                 End::Stopped => return Outcome::Stopped,
-                End::ProcessGone => return Outcome::NeverConnected("the helper ended before it connected".into()),
+                End::ProcessGone => return Outcome::NeverConnected(super::gone_text(exit_code(process))),
                 End::Error(e) => return Outcome::Failed(format!("the pipe failed ({})", code_words(e))),
             }
         }
@@ -1605,6 +1630,19 @@ mod sys {
 
 #[cfg(windows)]
 pub use sys::{Client, connect, elevated, file_id, run, same_file, serve};
+
+/// Why the helper ended before it connected, from its exit code (`run_helper`): 3, Windows
+/// started it without administrator rights; 5, it found no pipe it could open, or something
+/// other than this app at the other end. The pipe admits an elevated administrator, so another
+/// account's password at the prompt should get through; if it still does not, signing in as that
+/// administrator does.
+pub fn gone_text(code: Option<u32>) -> String {
+    match code {
+        Some(3) => "Windows started the helper without administrator rights".into(),
+        Some(5) => "the helper started but could not connect back to VibePrint".into(),
+        _ => "the helper ended before it connected".into(),
+    }
+}
 
 /// The helper's whole life (`VibePrint.exe --helper <job> <pipe>`): the exit code.
 /// 2: bad arguments, 3: not elevated, 4: the hard limit, 5: the pipe or its server was wrong (or

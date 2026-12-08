@@ -53,9 +53,7 @@ export component ConfirmDialog {
                 Icon { path: AppIcons.shield; tint: Theme.accent; }
             }
             Text {
-                // The signed-in user must be the administrator (it was About's admin note): the
-                // helper reports to this user only, so another account's password can't run it.
-                text: "Needs administrator rights: Windows asks once. Saying no changes nothing. Run VibePrint in an administrator's session: another account's password at the prompt won't work.";
+                text: "Needs administrator rights: Windows asks once. Saying no changes nothing.";
                 font-size: Type.small;
                 color: Theme.ink-2;
                 wrap: word-wrap;

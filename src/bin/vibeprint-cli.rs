@@ -1,8 +1,10 @@
 // VibePrint-cli.exe: VibePrint's command line for scripts and AI agents (src/cli.rs). A console
 // program beside the window's exe, so every shell waits for it and reads its stdout; it never makes
-// a window. Of the window's fixes it carries out only use-online and this account's own jobs
-// deleted, each planned first, and the window's test page (journaled as the window journals
-// them); it never changes a port, a driver, another user's job or the Print Spooler.
+// a window. Every fix is planned first and journaled as the window journals it. Unelevated it
+// carries out only use-online, this account's own jobs deleted and the window's test page; from a
+// shell already elevated it also runs the window's administrator fixes (a whole queue cleared, a
+// port changed, the SNMP check off, the Print Spooler restarted, a printer added, and Undo), as the
+// window's helper runs them. It never installs or changes a driver (src/cli.rs).
 
 fn main() {
     // DLL hardening, first of all, as in the window's exe (VibeLink LINK-1): every DLL loaded from

@@ -96,8 +96,9 @@ embed-resource = "3.0.12"
 [dev-dependencies]
 i-slint-backend-testing = { version = "=1.19.1", features = ["renderer-software"] }
 png = "0.18"
-# A named pipe that never answers stands in for prefs.json on a dead share (window tests).
-windows-sys = { version = "0.101", features = ["Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }
+# A named pipe that never answers stands in for prefs.json on a dead share (window tests);
+# the helper pipe's DACL is read back as SDDL.
+windows-sys = { version = "0.101", features = ["Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 codegen-units = 1

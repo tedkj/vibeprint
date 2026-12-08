@@ -25,7 +25,8 @@ Print policies or fix a shared printer on the PC that shares it.
   jobs, restarting the Print Spooler, changing a port) asks with one Windows prompt and runs in a
   short helper that does just that one job.
 - **Keeps:** settings in `%APPDATA%\com.tedkj.vibeprint` and the journal of fixes (what Undo works
-  from) in `%LOCALAPPDATA%\com.tedkj.vibeprint`. Run from a USB stick (or with a file named
+  from) in `%LOCALAPPDATA%\com.tedkj.vibeprint`. The journal keeps each PC's fixes apart by the
+  PC's machine ID, which stays in that file and is never sent anywhere. Run from a USB stick (or with a file named
   `portable` next to the exe) it keeps them in `VibePrint-data` beside the exe instead, so it fits
   a field kit.
 
