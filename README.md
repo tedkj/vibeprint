@@ -23,7 +23,8 @@ Print policies or fix a shared printer on the PC that shares it.
 
 - **Admin rights:** the app itself never runs as admin. A fix that needs it (clearing other users'
   jobs, restarting the Print Spooler, changing a port) asks with one Windows prompt and runs in a
-  short helper that does just that one job.
+  short helper that does just that one job. The helper is this same program, started again with
+  administrator rights. The Windows prompt shows its publisher. Check it before you agree.
 - **Keeps:** settings in `%APPDATA%\com.tedkj.vibeprint` and the journal of fixes (what Undo works
   from) in `%LOCALAPPDATA%\com.tedkj.vibeprint`. The journal keeps each PC's fixes apart by the
   PC's machine ID, which stays in that file and is never sent anywhere. Run from a USB stick (or with a file named
@@ -35,6 +36,10 @@ Print policies or fix a shared printer on the PC that shares it.
 Only your printers (every minute while the window is open), your DNS servers, your own network
 when you search it for printers, and getvibeware.com when you press About's "Check this install".
 Nothing else is sent anywhere: no accounts, no tracking.
+
+The check of this copy's own files stays offline, so it does not ask whether the signing
+certificate was revoked. It compares each file with the signed release list instead. An old copy
+of that list can hide that a newer version exists. It cannot make a changed file pass.
 
 ## From a script or an AI agent
 
@@ -91,7 +96,8 @@ unelevated never runs with the elevated token); an administrator fix it made is 
 the SHA-256 of its journal entry (value `fix-<entry id>`), and `undo` needs that record
 (`no_record`), never the journal's word alone, so the window's own fixes are undone in the window.
 Only those hashes and times are kept there. An elevated use leaves that small admin-only
-registry key behind, which the per-user uninstaller cannot remove.
+registry key behind, which the per-user uninstaller cannot remove. An administrator can delete it
+with `reg delete "HKLM\SOFTWARE\VibePrint" /f`.
 
 A printer name you give only picks from the printers Windows lists now; it is never handed to
 Windows as typed (a typed `\\server\printer` would make Windows contact that server). A connection
@@ -173,31 +179,54 @@ Beyond the window's own fixes it changes nothing: it never installs or deletes a
 writes the window's settings, opens no window or browser, never asks for administrator rights and
 never checks for updates. `VibePrint.exe` itself is unchanged.
 
+`cli_guard.rs` and `cli_core.rs` in `src\` are the same files in every VibeWare app, byte for
+byte, and so is `cli_runs.rs` in every app that has it. Not every app uses every part of them.
+
 ## Download
 
 Get the installer from [Releases](https://github.com/tedkj/vibeprint/releases) or from
 [getvibeware.com](https://getvibeware.com). It installs for your user only, without admin rights.
-The installer and the app are code signed by "Open Source Developer Ted Kenneth Johansen" (the
-certificate's name): right-click the file, Properties › Digital Signatures. Compare the
-installer's SHA-256 with the one on the release page:
+The installer, VibePrint.exe, VibePrint-cli.exe and the uninstaller are code signed by "Open
+Source Developer Ted Kenneth Johansen" (the certificate's name): right-click the file, Properties ›
+Digital Signatures. Compare the installer's SHA-256 with the one on the release page:
 
 ```powershell
 Get-FileHash .\VibePrint_0.2.2-preview_x64-setup.exe
 ```
 
+Builds are not reproducible yet. The hash and the signature show that your download is the
+published file. They do not show that it was built from this source.
+
+The uninstaller removes both exes, the uninstaller itself, the licence files, the Start menu
+shortcut, the install folder when nothing else is left in it, and the uninstall entry in the
+registry (`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\VibePrint`). It leaves your
+settings in `%APPDATA%\com.tedkj.vibeprint` and the journal of fixes and the command line's files
+in `%LOCALAPPDATA%\com.tedkj.vibeprint`. Delete those yourself to remove everything (without the
+journal, no fix can be undone). The `HKLM\SOFTWARE\VibePrint` key an elevated command line may
+have made stays too, as said above.
+
 ## Building from source
 
-You need a current stable Rust toolchain on Windows (the MSVC target).
+You need Rust on Windows (the MSVC target). `rust-toolchain.toml` pins Rust 1.99.1, and rustup
+picks it up by itself.
 
 ```sh
 cargo build --release --locked
 ```
 
-The app is then at `target\release\vibeprint.exe`.
+The app is then at `target\release\vibeprint.exe`, its command line at
+`target\release\vibeprint-cli.exe`.
+
+The test suites are kept out of this repository. Comments in the code that name a file under
+`tests/` refer to them. Short codes in comments, such as RAB-3, and mentions of SPEC or DECISIONS
+point to the author's own notes, which are not published.
+
+`cargo audit` reports 0 vulnerabilities, and a handful of "unmaintained" notices for crates that
+the UI toolkit (Slint) pulls in. Those have no fixed version upstream yet.
 
 ### Building the installer
 
-`installer\build.ps1` builds the app and its installer,
+`installer\build.ps1` builds the app, its command line and their installer,
 `target\release\bundle\VibePrint_<version>_x64-setup.exe`. It needs the official NSIS 3.13:
 download `nsis-3.13.zip` from SourceForge (SHA-256
 `ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8`) and unpack it to
