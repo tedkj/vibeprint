@@ -57,6 +57,9 @@ windows-sys = { version = "0.101", features = [
     "Win32_Networking_WinHttp",
     "Win32_Networking_WinSock",
     "Win32_Security",
+    # The admin helper: the app lets elevated Administrators ask which exe it runs (its own
+    # process's access list read, one entry added, written back).
+    "Win32_Security_Authorization",
     "Win32_Security_Cryptography",
     "Win32_Security_Cryptography_Catalog",
     "Win32_Security_Cryptography_Sip",

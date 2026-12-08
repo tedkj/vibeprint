@@ -24,7 +24,9 @@ Print policies or fix a shared printer on the PC that shares it.
 - **Admin rights:** the app itself never runs as admin. A fix that needs it (clearing other users'
   jobs, restarting the Print Spooler, changing a port) asks with one Windows prompt and runs in a
   short helper that does just that one job. The helper is this same program, started again with
-  administrator rights. The Windows prompt shows its publisher. Check it before you agree.
+  administrator rights. The Windows prompt shows its publisher. Check it before you agree. It
+  also works when a standard user types an administrator's name and password (or PIN) at the
+  Windows prompt.
 - **Keeps:** settings in `%APPDATA%\com.tedkj.vibeprint` and the journal of fixes (what Undo works
   from) in `%LOCALAPPDATA%\com.tedkj.vibeprint`. The journal keeps each PC's fixes apart by the
   PC's machine ID, which stays in that file and is never sent anywhere. Run from a USB stick (or with a file named

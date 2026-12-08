@@ -631,13 +631,15 @@ pub fn outcome_words(kind: &FixKind, o: &Outcome) -> (&'static str, String) {
     match o {
         Outcome::Declined => ("declined", "Not done: administrator rights were declined.".into()),
         Outcome::Refused(r) => ("refused", format!("Not done: {}.", r.words())),
-        Outcome::Failed(e) => ("failed", format!("{what} failed: {}.", clean_max(e, 200))),
+        // Room for the helper's longest words of its own (what to do when another account's
+        // administrator could not be let in).
+        Outcome::Failed(e) => ("failed", format!("{what} failed: {}.", clean_max(e, 400))),
         // What it did before the error is said too (AUDIT-1 R-PRINT-6).
         Outcome::FailedAfter(e, r) => {
             let removed = if r.removed_count > 0 { format!(" {} of its spool files had been deleted.", r.removed_count) } else { String::new() };
             ("failed", format!("{what} failed: {}.{removed}{}", clean_max(e, 200), dependents_words(r)))
         }
-        Outcome::NeverConnected(e) => ("failed", format!("{what} failed: {}. If Windows asked for another account's password, run VibePrint in an administrator's session.", clean_max(e, 200))),
+        Outcome::NeverConnected(e) => ("failed", format!("{what} failed: {}.", clean_max(e, 400))),
         Outcome::Gone => ("unknown", format!("{what}: the helper ended before it was done, so what it did is not known. The list is read again: check it, and Restart spooler if it is stopped.")),
         Outcome::Stopped => ("unknown", format!("{what}: stopped as VibePrint closed.")),
         Outcome::Done(_) => ("done", String::new()),
