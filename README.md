@@ -137,7 +137,7 @@ A real run (trimmed):
 > VibePrint-cli.exe probe 127.0.0.1
 {
   "app": "vibeprint",
-  "version": "0.2.1-preview",
+  "version": "0.2.2-preview",
   "contract": 2,
   "elevated": false,
   "command": "probe",
@@ -181,7 +181,7 @@ certificate's name): right-click the file, Properties › Digital Signatures. Co
 installer's SHA-256 with the one on the release page:
 
 ```powershell
-Get-FileHash .\VibePrint_0.2.1-preview_x64-setup.exe
+Get-FileHash .\VibePrint_0.2.2-preview_x64-setup.exe
 ```
 
 ## Building from source
