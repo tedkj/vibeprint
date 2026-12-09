@@ -60,8 +60,8 @@
 //! The family's shared plumbing does the rest (`cli_core`: the command table below is what the
 //! parser takes and what `help` says, the envelope, `--out`, the panic document; `cli_guard`: the
 //! path rule, the writers, the capped reader). An error's `message` is always one of the fixed
-//! sentences here or in the shared files: what the caller typed and what came from outside goes
-//! beside it, in `value`, `detail`, `state`, `items` and `lossy`.
+//! sentences here or in the vibeware-cli library: what the caller typed and what came from outside
+//! goes beside it, in `value`, `detail`, `state`, `items` and `lossy`.
 
 // Core's `Failure` is the error of every step here (some 180 bytes), handed straight up to core.
 #![allow(clippy::result_large_err)]

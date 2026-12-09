@@ -7,11 +7,9 @@ pub mod arp;
 pub mod check;
 pub mod checkup;
 pub mod cli;
-pub mod cli_core;
-pub mod cli_guard;
-/// The family's background runs (shared byte for byte): the command line's detached copy that
-/// carries out a fix which stops the Print Spooler, so a killed command never leaves it stopped.
-pub mod cli_runs;
+// The command line's shared plumbing is the vibeware-cli library, the same for every
+// VibeWare app; the module names are the ones these files had here.
+pub use vibeware_cli::{cli_core, cli_guard, cli_runs};
 pub mod controller;
 #[cfg(feature = "dev-hooks")]
 pub mod dev;
