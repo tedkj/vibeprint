@@ -146,7 +146,7 @@ A real run (trimmed):
 > VibePrint-cli.exe probe 127.0.0.1
 {
   "app": "vibeprint",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "contract": 2,
   "elevated": false,
   "command": "probe",
@@ -193,7 +193,7 @@ Source Developer Ted Kenneth Johansen" (the certificate's name): right-click the
 Digital Signatures. Compare the installer's SHA-256 with the one on the release page:
 
 ```powershell
-Get-FileHash .\VibePrint_0.2.4_x64-setup.exe
+Get-FileHash .\VibePrint_0.2.5_x64-setup.exe
 ```
 
 Builds are not reproducible yet. The hash and the signature show that your download is the
