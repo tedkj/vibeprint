@@ -414,6 +414,15 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
             }
             return Ok(());
         }
+        // A fresh portable copy's first write: the one folder above the journal's folder
+        // (`VibePrint-data`) may not be there yet, and the lock makes only the journal's own
+        // folder. Made here alone, never the folders above it (in the profile it is always there),
+        // so the very first write takes the lock too.
+        if self.locked
+            && let Some(up) = self.path.parent().and_then(Path::parent)
+        {
+            let _ = std::fs::create_dir(up);
+        }
         // Held until this returns: the read below, the changes and the write are one step for
         // every other writer of the file.
         let _held = if self.locked { crate::store_lock::for_window_within(&self.path, wait)? } else { None };

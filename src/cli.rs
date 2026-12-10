@@ -1214,6 +1214,8 @@ pub struct Services {
     /// The app's folders (`folders`): the journal is read from `local_data`; nothing is written
     /// into either.
     pub paths: crate::host::Paths,
+    /// A portable copy's exe folder: its `VibePrint-data` is made right before the first write.
+    pub portable: Option<PathBuf>,
     /// This PC's MachineGuid: whose entries of the journal are this PC's (`host::machine_guid`).
     pub machine: String,
     /// What is at a path now (`cli_guard::probe`), asked only of a path the path rule took.
@@ -1245,22 +1247,23 @@ impl Services {
     /// The real services: this PC, the clocks, these folders. In a dev-hooks build, the fake PC in
     /// a file stands in for this PC when VIBEPRINT_DEV_PC names one (and VIBEPRINT_DEV_HOME is
     /// set); without both the writers refuse. Never in a shipped build.
-    pub fn system(paths: crate::host::Paths) -> Services {
+    pub fn system(home: Home) -> Services {
         #[allow(unused_mut)]
-        let mut s = Services::this_pc(paths);
+        let mut s = Services::this_pc(home);
         #[cfg(feature = "dev-hooks")]
         seam::fit(&mut s, std::env::var_os("VIBEPRINT_DEV_PC").map(PathBuf::from), std::env::var_os("VIBEPRINT_DEV_HOME").is_some());
         s
     }
 
     /// This PC's services, as a shipped build has them.
-    fn this_pc(paths: crate::host::Paths) -> Services {
+    fn this_pc(home: Home) -> Services {
         let elevated = guard::elevation();
         Services {
             pc: Arc::new(ThisPc),
             now_ms: Box::new(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)),
             offset: core::local_offset_min,
-            paths,
+            paths: home.paths,
+            portable: home.portable,
             machine: crate::host::machine_guid(),
             probe: Box::new(guard::probe),
             connected: Box::new(guard::session_servers),
@@ -1315,6 +1318,28 @@ impl Services {
         }
         core::rfc3339_at(unix, (self.offset)(unix)?)
     }
+
+    /// Right before the first write into a portable copy's folders: `VibePrint-data` made, the one
+    /// folder above the data folders that the shared library does not make. A failure to make it
+    /// is left to the write that follows, which refuses in its own words (a write-protected
+    /// stick). A link at that name is refused here: the library would go through it.
+    fn make_data_root(&self) -> Result<(), Failure> {
+        if let Some(dir) = &self.portable {
+            let _ = crate::portable::make_data_root(dir);
+            if crate::portable::data_root_is_link(dir) {
+                return Err(Failure::refused("VibePrint-data beside the exe leads elsewhere through a link, which the command line never follows, so nothing was done.", "link"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Where the window keeps its files, as the command line takes them.
+pub struct Home {
+    /// The app's folders (`host::paths_unverified`, a portable copy's beside its exe, or a dev home's).
+    pub paths: crate::host::Paths,
+    /// A portable copy's exe folder.
+    pub portable: Option<PathBuf>,
 }
 
 /// The app's own folders, as the window has them: the profile's (named without Windows opening
@@ -1322,19 +1347,19 @@ impl Services {
 /// copy's beside the exe (a `portable` file there, or a removable disk: told without the window's
 /// write test, which makes a file), or a dev home's in a dev-hooks build with VIBEPRINT_DEV_HOME
 /// set, as the window's `main` takes it.
-pub fn folders() -> crate::host::Paths {
+pub fn folders() -> Home {
     let exe = std::env::current_exe().unwrap_or_default();
     #[allow(unused_mut)]
-    let mut p = match exe.parent() {
-        Some(dir) if crate::portable::has_marker(dir) || crate::portable::on_removable(&exe) => crate::portable::paths(dir),
-        _ => crate::host::paths_unverified(),
+    let mut home = match exe.parent() {
+        Some(dir) if crate::portable::has_marker(dir) || crate::portable::on_removable(&exe) => Home { paths: crate::portable::paths(dir), portable: Some(dir.to_path_buf()) },
+        _ => Home { paths: crate::host::paths_unverified(), portable: None },
     };
     // Live checks only: a dev home stands in for the profile's folders. Never in a shipped build.
     #[cfg(feature = "dev-hooks")]
-    if let Some(home) = std::env::var_os("VIBEPRINT_DEV_HOME").map(PathBuf::from) {
-        p = crate::host::Paths { config: home.join("config"), local_data: home.join("local") };
+    if let Some(h) = std::env::var_os("VIBEPRINT_DEV_HOME").map(PathBuf::from) {
+        home = Home { paths: crate::host::Paths { config: h.join("config"), local_data: h.join("local") }, portable: None };
     }
-    p
+    home
 }
 
 // ---------- running: core's run and execute ----------
@@ -2106,6 +2131,7 @@ struct FloorWords {
 /// so a search on the network never holds a test page back), with these sentences.
 fn take_floor_in(svc: &Services, files: (&str, &str), key: &str, floor_ms: i64, words: &FloorWords) -> Result<NetLock, Failure> {
     let (lock_name, file) = files;
+    svc.make_data_root()?;
     let own = guard::own_folder(&svc.paths.local_data, &[], true).map_err(folder_refused)?;
     let lock = match own.lock(lock_name) {
         Ok(l) => l,
@@ -3345,6 +3371,7 @@ fn journal_for_change(svc: &Services) -> Result<Vec<Entry>, Failure> {
 /// under the journal's lock shared with the window), its id chosen there from the file as it is
 /// then: the id, or the refusal (and then nothing may be changed).
 fn journal_pending(svc: &Services, e: Entry) -> Result<u64, Failure> {
+    svc.make_data_root()?;
     let now_ms = svc.now().max(0) as u64;
     let machine = svc.machine.clone();
     crate::store_lock::update_locked::<Journal, u64, ()>(&journal_path(svc), crate::store_lock::COMPANION_WAIT, JOURNAL_CAP, |j| Ok(j.add(&machine, e, now_ms))).map_err(journal_failure)
@@ -3385,6 +3412,9 @@ fn settle_interrupted(svc: &Services, snap: &Snapshot) -> Vec<u64> {
     }
     let me = svc.pc.me();
     let settled: Vec<Entry> = orphans.into_iter().map(|e| settle_one(e, snap, &me)).collect();
+    if svc.make_data_root().is_err() {
+        return Vec::new();
+    }
     let machine = svc.machine.clone();
     crate::store_lock::update_locked::<Journal, Vec<u64>, ()>(&journal_path(svc), crate::store_lock::COMPANION_WAIT, JOURNAL_CAP, |j| {
         Ok(settled
@@ -4117,6 +4147,9 @@ fn plan_kind(p: &PlanFile) -> Option<FixKind> {
 /// The plans folder, `<local_data>\plans`, held as itself (`guard::own_folder`): made when
 /// `make`; None when it is not there and not to be made.
 fn plans_folder(svc: &Services, make: bool) -> Result<Option<guard::OwnFolder>, Failure> {
+    if make {
+        svc.make_data_root()?;
+    }
     match guard::own_folder(&svc.paths.local_data, &["plans"], make) {
         Ok(f) => Ok(Some(f)),
         Err(guard::WalkRefusal::Missing { .. }) if !make => Ok(None),
@@ -5154,6 +5187,7 @@ const DAY_MS: i64 = 86_400_000;
 /// the lock is handed back, so a killed command counts too. A record of the older shape (one time
 /// per key) reads as that one time.
 fn take_page_floor(svc: &Services, keys: &[String]) -> Result<NetLock, Failure> {
+    svc.make_data_root()?;
     let own = guard::own_folder(&svc.paths.local_data, &[], true).map_err(folder_refused)?;
     let lock = match own.lock(PAGE_LOCK) {
         Ok(l) => l,
