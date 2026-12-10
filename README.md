@@ -199,6 +199,11 @@ Get-FileHash .\VibePrint_0.2.3_x64-setup.exe
 Builds are not reproducible yet. The hash and the signature show that your download is the
 published file. They do not show that it was built from this source.
 
+There is a portable copy too, `VibePrint_<version>_x64-portable.zip`, on the same release page: the
+same two signed exes with a file named `portable` beside them, and no installer. Unzip it anywhere
+and start `VibePrint.exe`; it keeps what it saves in `VibePrint-data` next to the exe. Its SHA-256 is in
+`SHA256SUMS.txt` as well.
+
 The uninstaller removes both exes, the uninstaller itself, the licence files, the Start menu
 shortcut, the install folder when nothing else is left in it, and the uninstall entry in the
 registry (`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\VibePrint`). It leaves your
