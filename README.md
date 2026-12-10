@@ -146,7 +146,7 @@ A real run (trimmed):
 > VibePrint-cli.exe probe 127.0.0.1
 {
   "app": "vibeprint",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "contract": 2,
   "elevated": false,
   "command": "probe",
@@ -182,7 +182,7 @@ writes the window's settings, opens no window or browser, never asks for adminis
 never checks for updates. `VibePrint.exe` itself is unchanged.
 
 The command line's shared plumbing (`cli_guard`, `cli_core` and `cli_runs`) is the
-`vibeware-cli` library, the same for every VibeWare app. Not every app uses every part of it.
+[`vibeware-cli`](https://github.com/tedkj/vibeware-cli) library, the same for every VibeWare app. Not every app uses every part of it.
 
 ## Download
 
@@ -193,7 +193,7 @@ Source Developer Ted Kenneth Johansen" (the certificate's name): right-click the
 Digital Signatures. Compare the installer's SHA-256 with the one on the release page:
 
 ```powershell
-Get-FileHash .\VibePrint_0.2.3_x64-setup.exe
+Get-FileHash .\VibePrint_0.2.4_x64-setup.exe
 ```
 
 Builds are not reproducible yet. The hash and the signature show that your download is the
