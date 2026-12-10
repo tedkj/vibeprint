@@ -1,11 +1,11 @@
-//! The real status: one line per printer, the first rule that applies (SPEC section 2), and the
+//! The real status: one line per printer, the first rule that applies, and the
 //! fix it points at. Pure: the facts in, the words out.
 //!
 //! 1. The Print Spooler is stopped or disabled.
 //! 2. Windows was told to use this printer offline.
 //! 3. The device answers (IPP, SNMP, 9100 or 515): when Windows thinks it is offline, why (by the
 //!    port's kind); when the device reports a fault, the fault. A device that answers and is fine
-//!    lets a stuck job (rule 5) speak first, then says its own state (deviation, DECISIONS.md: a
+//!    lets a stuck job (rule 5) speak first, then says its own state (a
 //!    stuck job is worth more than "Ready").
 //! 4. The device answers nothing: off, asleep, or a new address.
 //! 5. A stuck job.
@@ -100,13 +100,13 @@ pub const CODES: &[&str] = &[
 ];
 
 /// What Windows (and VibePrint's journal) knows of a printer's device, to tell it from another
-/// device at the same address (AUDIT-1 PRINT-3, DECISIONS.md "Which device answers").
+/// device at the same address.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Known {
     /// Its MAC: the WSD record's (PnP-X), else the one recorded when VibePrint set it up.
     pub mac: Option<crate::net::Mac>,
     /// Its printer-uuid: the WSD record's (equal to the IPP printer-uuid, measured on Ted's
-    /// Canon), else the IPP printer-uuid recorded when VibePrint set it up (AUDIT-1 R-PRINT-2).
+    /// Canon), else the IPP printer-uuid recorded when VibePrint set it up.
     pub uuid: Option<String>,
     /// Recorded when VibePrint set it up: the Printer MIB serial number and the model (IPP's
     /// make and model, else SNMP's sysDescr).
@@ -162,7 +162,7 @@ fn serial_key(s: &str) -> String {
     s.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase()).collect()
 }
 
-/// The device against what Windows knows, strongest first (Ted's order, AUDIT-1 R-PRINT-1): the
+/// The device against what Windows knows, strongest first (Ted's order): the
 /// printer-uuid (per printer, whatever interface answers), the serial number, the MAC (per
 /// interface), the mDNS name, the model (each side's normalised: `drivers::model_of`), the
 /// driver's maker. The first that both sides have decides.
@@ -231,7 +231,7 @@ fn offline_cause(f: &Facts, a: &Answers) -> (String, Option<Fix>, &'static str) 
         Kind::Wsd if f.ipv4 => ("WSD ports drop out; switch to a TCP/IP port.".into(), Some(Fix::SwitchToTcp), "offline_wsd"),
         Kind::Wsd => ("WSD ports drop out (a TCP/IP port needs an IPv4 address).".into(), None, "offline_wsd_no_ipv4"),
         // VibePrint's own SNMP question could not be sent: whether SNMP is the cause is not
-        // known, so the check is never blamed on it (AUDIT-1 PRINT-4).
+        // known, so the check is never blamed on it.
         Kind::Tcp if f.snmp_on && matches!(a.snmp, crate::snmp::Outcome::Failed(_)) => (
             "whether its SNMP check is the cause is not known (VibePrint's own SNMP question could not be sent): restart the print spooler.".into(),
             Some(Fix::RestartSpooler),
@@ -286,7 +286,7 @@ pub fn real_status(f: &Facts) -> Line {
         Probe::Checking => return Line::new(format!("Checking {}…", f.address), CHECKING, None).coded("checking"),
         Probe::Done(a) if a.answers() => {
             // 3. The device answers. It counts as this printer only when its identity matches
-            // what Windows knows (AUDIT-1 PRINT-3): another device there is said as such, with
+            // what Windows knows: another device there is said as such, with
             // no port fix; one nothing can be compared with is said unconfirmed.
             let model = a.model();
             let id = ident(f.known, &Device::of(a, model.as_deref()));
@@ -346,7 +346,7 @@ pub fn real_status(f: &Facts) -> Line {
         return Line::new(s.line(f.now), BROKEN, Some(Fix::ClearQueue)).coded("stuck_job");
     }
     // 6. Windows' own state. A network printer whose device could not be asked (a WSD device
-    // with no address) is never green: green waits for every answer (AUDIT-1 PRINT-7).
+    // with no address) is never green: green waits for every answer.
     if let Probe::NoAddress(why) = f.probe {
         let l = windows_line(p);
         let state = if l.state == OK { UNKNOWN } else { l.state };

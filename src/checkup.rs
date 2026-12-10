@@ -51,8 +51,8 @@ impl Default for Spooler {
     }
 }
 
-/// How long one read of the spooler may take before the window says it did not answer
-/// (X15CON-3). A healthy read takes a second or two; the PCs sharing printers get 5 s for the
+/// How long one read of the spooler may take before the window says it did not answer.
+/// A healthy read takes a second or two; the PCs sharing printers get 5 s for the
 /// list and 3 s for all their queues together, so slow print servers stay well inside it.
 pub const READ_LIMIT: Duration = Duration::from_secs(20);
 
@@ -66,7 +66,7 @@ impl Snapshot {
 
 /// `read` on a thread of its own, waited for at most `limit`; past it, a silent snapshot, and the
 /// thread ends on its own once the spooler answers. One read at a time (`busy`): one still stuck
-/// from before is waited for within the same limit, never joined by a second (X15CON-3).
+/// from before is waited for within the same limit, never joined by a second.
 pub fn read_within(limit: Duration, busy: &'static AtomicBool, read: impl FnOnce() -> Snapshot + Send + 'static) -> Snapshot {
     let deadline = Instant::now() + limit;
     while busy.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
@@ -157,8 +157,8 @@ fn read_with(connections: bool) -> Snapshot {
 /// How long the PCs sharing printers get to hand over their queues, all of them together.
 pub const CONNECTION_WAIT: Duration = Duration::from_secs(3);
 
-/// Each shared printer's queue asked on a thread of its own, all within one shared `wait`
-/// (X15RFAMBC-1): asked one after another, six slow print-server connections took 18 s, which
+/// Each shared printer's queue asked on a thread of its own, all within one shared `wait`:
+/// asked one after another, six slow print-server connections took 18 s, which
 /// with the list's own wait ran past READ_LIMIT and read as a hung spooler. A queue not back in
 /// time says its server did not answer.
 pub fn connection_queues<T: Send + 'static>(names: Vec<Vec<u16>>, wait: Duration, ask: impl Fn(&[u16]) -> Result<T, u32> + Send + Sync + 'static) -> Vec<(Vec<u16>, Result<T, String>)> {
@@ -237,7 +237,7 @@ pub fn addresses(snap: &Snapshot) -> Vec<(Vec<u16>, Address, String, String)> {
 }
 
 /// The SNMP community a printer is asked with: its TCP/IP port's own (what Windows' SNMP
-/// check uses: AUDIT-1 PRINT-4), else `public`.
+/// check uses), else `public`.
 pub fn community(port: Option<&Port>) -> String {
     port.and_then(|p| p.tcp.as_ref()).map(|t| t.community.as_str()).filter(|c| !c.is_empty() && c.len() <= 255).unwrap_or(crate::snmp::COMMUNITY).to_string()
 }
@@ -255,13 +255,13 @@ pub fn address_text(a: &Address, resolved: Option<&[IpAddr]>) -> String {
     }
 }
 
-/// What Windows knows of a printer's device (AUDIT-1 PRINT-3): the WSD record's MAC and
+/// What Windows knows of a printer's device: the WSD record's MAC and
 /// printer-uuid, the identity recorded when VibePrint set it up on its current port (the
 /// journal, this PC's entries), an mDNS name as its address, its driver's maker.
 pub fn known_of(journal: &[Entry], p: &Printer, port: Option<&Port>, address: &Address) -> status::Known {
     let name = p.name_string();
     // The newest setup that still stands: an undo records no device, and the entry it undid
-    // is "undone" (AUDIT-1 R-PRINT-8: after Undo of a Point at, the identity the Switch
+    // is "undone" (after Undo of a Point at, the identity the Switch
     // recorded is what Windows knows again).
     let setup = journal
         .iter()
@@ -271,7 +271,7 @@ pub fn known_of(journal: &[Entry], p: &Printer, port: Option<&Port>, address: &A
     let wsd = port.and_then(|x| x.wsd.as_ref());
     status::Known {
         mac: wsd.and_then(|w| w.mac).or_else(|| rec("mac").and_then(|m| crate::net::parse_mac(&m))),
-        // The WSD record's uuid is the IPP printer-uuid (AUDIT-1 R-PRINT-2).
+        // The WSD record's uuid is the IPP printer-uuid.
         uuid: wsd.map(|w| w.uuid.trim().to_string()).filter(|u| !u.is_empty()).or_else(|| rec("uuid")),
         serial: rec("serial"),
         model: rec("model"),

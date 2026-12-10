@@ -1,4 +1,4 @@
-//! What a network printer itself says (SPEC section 2): 3 pings, TCP connects to 9100 (RAW),
+//! What a network printer itself says: 3 pings, TCP connects to 9100 (RAW),
 //! 631 (IPP) and 515 (LPR) with 1.5 s each, IPP Get-Printer-Attributes when 631 is open, SNMP v1,
 //! and ARP for the MAC on the same subnet. The model and its words are plain Rust; `ask` does the
 //! asking on the calling (worker) thread, the parts at once on threads of their own.
@@ -77,7 +77,7 @@ impl Answers {
         self.snmp.answered()
     }
 
-    /// The device answered as a printer: IPP (in any way), SNMP, 9100 or 515 (SPEC rule 3). A
+    /// The device answered as a printer: IPP (in any way), SNMP, 9100 or 515. A
     /// ping alone is not that.
     pub fn answers(&self) -> bool {
         self.open(9100) || self.open(515) || self.open(631) || self.ipp.as_ref().is_some_and(|o| o.answered()) || self.snmp_answers()

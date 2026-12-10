@@ -4,7 +4,7 @@
 //! here is left alone and listed, never assumed ours.
 //!
 //! The layout, measured on 26100 (Windows Sandbox, three jobs on two printers; fixtures in
-//! `tests/fixtures/shd/`, DECISIONS.md): a DWORD signature 0x00005123, a DWORD header size
+//! `tests/fixtures/shd/`): a DWORD signature 0x00005123, a DWORD header size
 //! (0xE0), the job id at 0x0C, then 64-bit offsets from the file's start to NUL-terminated
 //! UTF-16 strings: the user at 0x20, the document at 0x28, **the printer at 0x38**, the driver at
 //! 0x40; the spool file's size (DWORD) at 0x80.

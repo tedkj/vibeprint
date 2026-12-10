@@ -58,7 +58,7 @@ pub struct Real;
 
 impl System for Real {
     /// Bounded: a hung spooler never leaves a read (the window's, or a fix's before and after)
-    /// waiting forever (X15CON-3).
+    /// waiting forever.
     fn read(&self) -> Snapshot {
         static READING: AtomicBool = AtomicBool::new(false);
         read_within(READ_LIMIT, &READING, crate::checkup::read_now)
@@ -149,7 +149,7 @@ impl Services {
     /// `site::fetch_release_list`, and is the only place that names it.
     pub fn system(mode: Mode, journal_dir: Option<PathBuf>, fetch: Fetcher<str, Fetched>) -> Services {
         // The exe's identity as this process started from it, taken now, before an install
-        // could replace it, and handed to every check (FED3, RVD7).
+        // could replace it, and handed to every check.
         let started = crate::trust::exe_identity();
         Services {
             copy: Box::new(|t| crate::host::copy_text(t).is_ok()),
@@ -199,7 +199,7 @@ const CHECK_POLL_MS: u64 = 50;
 const JOURNAL_SHOWN: usize = 300;
 
 /// Up/Down/Home/End in a list of `n` rows with `cur` selected (None: none yet, so Down picks
-/// the first): the row to select, or None for any other key or an empty list (X15A11Y-2).
+/// the first): the row to select, or None for any other key or an empty list.
 fn list_step(t: &str, cur: Option<usize>, n: usize) -> Option<usize> {
     use slint::platform::Key;
     let k = |key: Key| SharedString::from(key) == t;
@@ -220,7 +220,7 @@ fn list_step(t: &str, cur: Option<usize>, n: usize) -> Option<usize> {
     })
 }
 
-/// `fetch` on a thread of its own, waited for at most `deadline` (FETCH_DEADLINE, review RAB-3):
+/// `fetch` on a thread of its own, waited for at most `deadline` (FETCH_DEADLINE):
 /// past it the answer is `TimedOut`, whatever the site or a proxy is doing, and the thread is
 /// left to end by itself (the real fetcher's read loop stops at the same deadline, and WinHTTP's
 /// own timeouts bound each step); its late answer goes nowhere.
@@ -334,8 +334,8 @@ struct Planned {
     port: String,
     /// The address the plan read (PointAt: still the old one before it acts).
     old_address: String,
-    /// The identity of the device the fix points the printer at (recorded in the journal:
-    /// AUDIT-1 PRINT-3).
+    /// The identity of the device the fix points the printer at (recorded in the
+    /// journal).
     device: BTreeMap<String, String>,
 }
 
@@ -629,7 +629,7 @@ impl App {
     /// hands its last change to the store (at most two seconds), then what is unwritten is
     /// written (the journal first) on a thread of its own, waited for at most two seconds too: a
     /// prefs file on a share that stopped answering never holds the window's thread for good
-    /// (VibePing PING-8, review X15CON-4). A prefs thread still busy then is not waited for (the
+    /// (as in VibePing). A prefs thread still busy then is not waited for (the
     /// journal is still written): the prefs store is stopped (`Store::stop`, the prefs store
     /// only, never the journal's), so its writer writes nothing more, and the changes it had not
     /// written are lost, unsaid, as when the process ends. The same when the last writes are not
@@ -648,7 +648,7 @@ impl App {
         let (tx, rx) = channel::<()>();
         std::thread::spawn(move || {
             // The journal before prefs, its lock waited for only briefly so a companion holding it
-            // cannot use up the two seconds (F17).
+            // cannot use up the two seconds.
             if let Some(j) = journal {
                 j.flush_at_exit();
             }
@@ -702,7 +702,7 @@ impl App {
         let installed = !self.svc.mode.portable();
         std::thread::spawn(move || {
             let local = inspect(&installed);
-            // The exe updated or replaced under this one while it ran: nothing to compare (FED3).
+            // The exe updated or replaced under this one while it ran: nothing to compare.
             let rows = if local.replaced {
                 crate::check::replaced_rows(&release, &local)
             } else {
@@ -1211,7 +1211,7 @@ impl App {
             Some((Probe::Done(a), _)) => Some(a.as_ref()),
             _ => None,
         };
-        // Running, or its state unknown while the printers were listed (AUDIT-1 PRINT-6).
+        // Running, or its state unknown while the printers were listed.
         let spooler_up = st.snap.as_ref().is_some_and(|s| s.spooler.running() || (matches!(s.spooler, Spooler::Unknown(_)) && matches!(s.list, List::Printers(_))));
         if !spooler_up {
             return v;
@@ -1242,8 +1242,8 @@ impl App {
         {
             v.push((FixKind::PointAt { ip }, format!("Point at {ip}…"), true));
         }
-        // A shared printer's other jobs are cleared on the PC that shares it: here only your own
-        // (AUDIT-1 PRINT-9).
+        // A shared printer's other jobs are cleared on the PC that shares it: here only
+        // your own.
         if jobs > 0 && (local || mine > 0) {
             v.push((FixKind::ClearQueue, if local { "Clear queue…".into() } else { "Clear my jobs…".into() }, false));
         }
@@ -1377,7 +1377,7 @@ impl App {
             let kind = plan.kind.clone();
             let printer = plan.printer.clone();
             let (outcome, wrote, garbled, snap) = crate::fixes::run(&crate::fixes::Run { sys: sys.as_ref(), plan: &crate::fixes::Plan0 { kind: &plan.kind, printer: plan.printer.as_deref(), port: &plan.port, old_address: &plan.old_address, device: &plan.device }, hwnd, stop: &stop, journal: journal.as_ref().map(|j| j as &dyn crate::fixes::Sink), machine: &machine, entries: &entries, now, pc: &pc, when: &when, shown_silent });
-            // The fix's own read after is what the window shows (AUDIT-1 PRINT-13).
+            // The fix's own read after is what the window shows.
             send(Msg::Fixed { seq, kind, printer, outcome, journal: wrote, garbled, snap: Box::new(snap) });
         });
     }
@@ -1496,7 +1496,7 @@ impl App {
         self.render();
     }
 
-    /// A key in Find's results (X15A11Y-2: the keyboard picks a device, as in the printer list):
+    /// A key in Find's results (the keyboard picks a device, as in the printer list):
     /// the row it picked, for the list to bring into view, or -1 when the key is not one of
     /// Up/Down/Home/End.
     fn found_key(&self, t: &str) -> i32 {
@@ -1565,7 +1565,7 @@ impl App {
                         };
                         match protocol {
                             Some(protocol) => self.plan_fix(FixKind::SwitchToTcp { ip, protocol, snmp: false }, Some(name)),
-                            // Not "use Add by IP": it refuses IPP-only printers too (fixes::protocol_for, copy-ux M7).
+                            // Not "use Add by IP": it refuses IPP-only printers too (fixes::protocol_for).
                             None => self.toast("The printer answers IPP only: Windows' Add printer can add it as an IPP printer.", ToastKind::Info, None),
                         }
                     }
@@ -1799,7 +1799,7 @@ impl App {
         self.render();
     }
 
-    /// A key in the journal's list (X15A11Y-2: an older entry can be picked for Undo without a
+    /// A key in the journal's list (an older entry can be picked for Undo without a
     /// mouse): the row it picked (newest first, as shown), or -1 when the key is not one of
     /// Up/Down/Home/End.
     fn journal_key(&self, t: &str) -> i32 {

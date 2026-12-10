@@ -100,7 +100,7 @@ export component FindPanel inherits Rectangle {
     callback again();
     callback clicked(int);
     callback action(int);
-    // Up/Down/Home/End on the results (X15A11Y-2): the row Rust picked, or -1 for another key.
+    // Up/Down/Home/End on the results: the row Rust picked, or -1 for another key.
     callback key(string) -> int;
 
     accessible-role: groupbox;
@@ -162,7 +162,7 @@ export component FindPanel inherits Rectangle {
         Rectangle {
             vertical-stretch: 1;
             // A Tab stop, so the keyboard can pick any device found, not only the first (the
-            // printer list's pattern, X15A11Y-2).
+            // printer list's pattern).
             fs := FocusScope {
                 accessible-role: AccessibleRole.list;
                 accessible-label: "Devices found";

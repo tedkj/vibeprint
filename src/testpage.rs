@@ -2,7 +2,7 @@
 //! one page), so its content says what was tested: "VibePrint test page", the printer, its
 //! driver, port and address, this PC, the date and time, a 1 cm grid and the alphabet.
 //! `CreateDCW` loads the driver's user-mode part into this process: unelevated only, never in
-//! the helper (SPEC section 5).
+//! the helper.
 
 /// What the page says, line by line (the grid and the alphabet are drawn after).
 pub fn lines(printer: &str, driver: &str, port: &str, address: &str, pc: &str, when: &str) -> Vec<String> {

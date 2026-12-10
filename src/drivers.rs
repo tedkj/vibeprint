@@ -79,7 +79,7 @@ pub fn fits(model: &str, driver: &str) -> bool {
 }
 
 /// The model a device's name states, normalised so SNMP's sysDescr and IPP's make-and-model
-/// compare (AUDIT-1 R-PRINT-3): a `KEY:VALUE` list gives its model field (`MDL`, `MODEL`, HP's
+/// compare: a `KEY:VALUE` list gives its model field (`MDL`, `MODEL`, HP's
 /// `PID`) and drops the rest (`SN:`, `FN:`, ...); without one, the free text is the model. A
 /// name with no model number in it, or one that names the network card rather than the printer
 /// ("HP ETHERNET MULTI-ENVIRONMENT", "EPSON Built-in 11b/g/n Print Server", "Brother NC-8300w,

@@ -147,7 +147,7 @@ impl Adapter {
         }
     }
 
-    /// This PC's own network (family rule F14): an adapter that is up (the only ones listed),
+    /// This PC's own network: an adapter that is up (the only ones listed),
     /// that Windows flags a hardware interface, Ethernet or Wi-Fi by its type, and whose driver's
     /// description names no VPN, virtual switch or tether.
     pub fn own(&self) -> bool {

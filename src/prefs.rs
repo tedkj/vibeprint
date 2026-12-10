@@ -1,14 +1,14 @@
 //! A small JSON file the app remembers things in (theme, window choices, recent entries).
 //! Missing or garbled (a file over `MAX_FILE` included, never read whole) means defaults, but a garbled file is never written over: the first save
-//! keeps it aside as `prefs.json.broken` (replacing an older copy; VibeBackup BA-3), and the
+//! keeps it aside as `prefs.json.broken` (replacing an older copy, as in VibeBackup), and the
 //! window says so (a file that turns garbled while the window is open too: `take_garbled`). A
 //! file that is there but cannot be read right now is never overwritten. The window's changes
 //! are kept as changes, not as a merged value: every write reads the file afresh and puts the
 //! unwritten changes onto what it read, so another instance's prefs stay, even when this window
-//! started on defaults because the file could not be read then (R2-TRACE-1, R2-SCAN-1). Writes
+//! started on defaults because the file could not be read then. Writes
 //! happen off the UI thread, whole or not at all.
 //!
-//! A `locked` store (journal.json: the window and VibePrint-cli.exe may both write it, F17) takes
+//! A `locked` store (journal.json: the window and VibePrint-cli.exe may both write it) takes
 //! the journal's lock across processes (`crate::store_lock`) around every read-change-write, so
 //! a companion's write and this window's never interleave and a change chosen from the file (a
 //! new entry's id) is chosen from the file as it is then. Lock held by another for the whole
@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// newest prefs right before each write.
 pub type Change<T> = Arc<dyn Fn(&mut T) + Send + Sync>;
 
-/// Room when the prefs would outgrow `MAX_FILE` (RIB-1): drop about this many bytes' worth of
+/// Room when the prefs would outgrow `MAX_FILE`: drop about this many bytes' worth of
 /// what may go, and say how many items went (0: nothing more may go).
 pub type Fit<T> = Arc<dyn Fn(&mut T, usize) -> usize + Send + Sync>;
 
@@ -101,7 +101,7 @@ pub fn broken_path(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// The largest prefs or journal file read (IN-VibePrint-2), and written (RIB-1): prefs are a few
+/// The largest prefs or journal file read, and written: prefs are a few
 /// KiB; a full PC's journal is about 380 KB, so a stick's journal of many PCs makes room by
 /// dropping the oldest entries of the other PCs (`Store::with_fit`, said by a toast). Anything
 /// larger (not ours) is garbled.
@@ -137,7 +137,7 @@ pub fn read<T: DeserializeOwned + Default>(path: &Path) -> std::io::Result<T> {
 /// neither a second instance writing at the same moment nor a file of the user's that happens to
 /// have its name is ever written into or removed: a name already taken moves on to the next.
 /// It is on the disk (`sync_all`, FlushFileBuffers) before it takes the name, so a power cut
-/// right after cannot leave the name on zeros (FS10), and it is removed on every error. std's
+/// right after cannot leave the name on zeros, and it is removed on every error. std's
 /// rename replaces with POSIX semantics on NTFS: a reader holding the file open (another
 /// instance, a scanner) does not block it, where MoveFileExW is refused. The new file takes the
 /// folder's attributes and ACL, as before.
@@ -185,7 +185,7 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
         }
     }
 
-    /// A file another process writes too (journal.json, F17): every write of this store takes the
+    /// A file another process writes too (journal.json): every write of this store takes the
     /// journal's lock across processes first (`store_lock::for_window`).
     pub fn locked(self) -> Store<T> {
         Store { locked: true, ..self }
@@ -306,7 +306,7 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
     }
 
     /// One change that must be in the file before the caller acts on what it records (a journal
-    /// entry "pending", F17): written now with whatever else waits. Err(Blocked): the journal's
+    /// entry "pending"): written now with whatever else waits. Err(Blocked): the journal's
     /// lock stayed taken (or stuck) for the whole wait, or a file not the app's sits at its name:
     /// the change is taken back out (it never lands later) and nothing was written. Otherwise as
     /// `change`: Ok(true) when every change is in the file now (a memory store: always), Ok(false)
@@ -441,7 +441,7 @@ impl<T: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'sta
         if self.stopped() {
             return Ok(());
         }
-        // Never more than a read takes (RIB-1): made to fit, or not written (the changes wait).
+        // Never more than a read takes: made to fit, or not written (the changes wait).
         let Some((body, dropped)) = self.body(&mut v) else { return Ok(()) };
         if self.write_file(&body).is_ok() {
             self.trimmed.fetch_add(dropped, Ordering::SeqCst);

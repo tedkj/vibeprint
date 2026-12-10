@@ -1,7 +1,7 @@
 //! What a printer says over SNMP v1 (community `public`, UDP 161, 2 s, 2 tries): `sysDescr.0`,
 //! `sysName.0`, and the Printer MIB's `hrPrinterStatus` and `hrPrinterDetectedErrorState` for the
 //! first printer the agent lists (found by GETNEXT on their columns: the instance is not always
-//! 1), and the Printer MIB's `prtGeneralSerialNumber` (the device's identity: AUDIT-1 R-PRINT-1,
+//! 1), and the Printer MIB's `prtGeneralSerialNumber` (the device's identity,
 //! asked on its own so an agent without it loses nothing else). The BER encoder and the strict decoder are plain Rust: every length is checked against
 //! what is left, nothing indefinite, integers and OID arcs bounded, and every string is cleaned
 //! before anyone sees it.
@@ -457,7 +457,7 @@ fn ask(sock: &UdpSocket, community: &str, pdu: u8, id: i32, oids: &[&[u32]]) -> 
 
 /// The system and Printer MIB questions at `addr`.
 /// Ask `addr` with `community` (a printer's own port's, so the answer is what Windows' own SNMP
-/// check would get: AUDIT-1 PRINT-4).
+/// check would get).
 pub fn query(addr: SocketAddr, community: &str) -> Outcome {
     let bind: SocketAddr = if addr.is_ipv6() { "[::]:0".parse().unwrap() } else { "0.0.0.0:0".parse().unwrap() };
     let sock = match UdpSocket::bind(bind).and_then(|s| s.connect(addr).map(|_| s)) {

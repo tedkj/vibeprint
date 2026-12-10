@@ -33,14 +33,14 @@
 //! this process the pending entry's owner); a killed command's entry is settled by the next writer
 //! by what Windows shows then.
 //!
-//! Names that are routes (F13): a printer argument only picks from the printers Windows lists
+//! Names that are routes: a printer argument only picks from the printers Windows lists
 //! now, matched by its name as Windows has it; it is never handed to Windows as typed (a typed
 //! `\\server\printer` would make Windows contact that server with the user's sign-in). A
 //! connection to another PC's printer is one Windows lists: its state and queue are asked of the
 //! PC sharing it, as the window asks; of the writers only `clear-my-jobs` reaches it (this
 //! account's own jobs, as the window's Clear my jobs).
 //!
-//! What it sends (F14, F8): `status` asks every network printer at the address its port names
+//! What it sends: `status` asks every network printer at the address its port names
 //! (an administrator set it), on any subnet, as the window does; `probe` asks any unicast IPv4
 //! address the window's Add by IP takes (or this PC); `find` searches only this PC's own subnets
 //! (an up adapter Windows flags a hardware interface, Ethernet or Wi-Fi, no VPN, virtual switch or
@@ -50,7 +50,7 @@
 //! (`snmp::request` cannot build anything else); a probe of a typed address asks with the
 //! community `public` only, and no option takes a community.
 //!
-//! Private values (F10, F11): hardware addresses are masked to their maker part (the maker named
+//! Private values: hardware addresses are masked to their maker part (the maker named
 //! from those three bytes alone), job documents, owners and their PCs, serial numbers, uuids and
 //! IPv6 addresses that tell where (global, or built from a hardware address) are left out unless
 //! `--private`; `key` (n1, n2, ...) tells masked addresses apart, in order of first sight. Text
@@ -386,7 +386,7 @@ const FIND: Cmd = Cmd {
     notes: &[
         "Takes 5 to 15 s, at most 60 s in all (the read of the installed printers included): the search is stopped 15 s before the end, what came is the answer, stopped is true and the error is partial (state deadline). On a managed network a search looks like a port scan to security software.",
         "One find a minute: it takes VibePrint's network lock (busy, state in_use, while another command line sends) and is refused within 60 s of the last find (busy, state too_soon, error.items [ { retry_after_ms } ]); the run is recorded before anything is sent, so a find that was stopped or killed counts too.",
-        "Own network only (F14): an up adapter that Windows flags a hardware interface, Ethernet or Wi-Fi, and whose driver names no VPN, virtual switch or tether; not link-local, CGNAT or a special block (searched lists every adapter, with skipped saying why). With no own network nothing is sent and found is empty.",
+        "Own network only: an up adapter that Windows flags a hardware interface, Ethernet or Wi-Fi, and whose driver names no VPN, virtual switch or tether; not link-local, CGNAT or a special block (searched lists every adapter, with skipped saying why). With no own network nothing is sent and found is empty.",
         "The installed printers it matches against are read from Windows as status --no-probe reads them (no printer of them is asked).",
     ],
     ..Cmd::EMPTY
@@ -687,7 +687,7 @@ pub static APP: core::App = core::App {
     notes: &[
         "Who it contacts: status asks each network printer at the address its port points to, on any subnet, as the window does: 3 pings (ICMP echo), TCP connects to 9100, 631 and 515 (closed at once with a reset, nothing sent), when 631 is open one IPP Get-Printer-Attributes over HTTP to it, SNMP v1 (UDP 161: sysDescr, sysName, the Printer MIB's status, errors and serial number, read-only GET and GETNEXT) with the community the printer's port is set to (public when it has none), and ARP for its hardware address on this PC's segment; and through Windows the PCs that share a printer this PC is connected to (their printers' state and queue, with your sign-in, as the window asks them). A port that names its printer by a host name is looked up through Windows first (this PC's DNS servers; a one-label name, or one ending in .local, may go out by LLMNR, mDNS or a NetBIOS broadcast to the whole local network). probe asks one address the same way, with the community public only, and so does a plan of switch-tcp, point-at or add for its address. find sends, out of each own adapter, an mDNS browse for printers (to 224.0.0.251:5353) and TCP connects to 9100, 631 and 515 of every address of that subnet (a /24 or smaller whole, else the /24 around this PC; 64 at once, closed at once with a reset), then an IPP or SNMP (public) question to up to 64 that answered, and ARP. status --no-probe, drivers, history, help and version send nothing.",
         "Nothing listens: every socket is on a port Windows picks, to send a question and read its reply, and none joins a multicast group. No option takes an SNMP community, a password or a key.",
-        "Where it asks (F14): find searches only this PC's own network (the subnet of an up adapter that Windows flags a hardware interface, Ethernet or Wi-Fi, and whose driver names no VPN, virtual switch or tether; not link-local, CGNAT or a special block). status asks every printer at the address an administrator set in its port, and probe any unicast IPv4 address the window's Add by IP takes: on another subnet or through a VPN as well, as the window asks them.",
+        "Where it asks: find searches only this PC's own network (the subnet of an up adapter that Windows flags a hardware interface, Ethernet or Wi-Fi, and whose driver names no VPN, virtual switch or tether; not link-local, CGNAT or a special block). status asks every printer at the address an administrator set in its port, and probe any unicast IPv4 address the window's Add by IP takes: on another subnet or through a VPN as well, as the window asks them.",
         "Printer names are matched, never handed on: a printer argument only picks from the printers Windows lists now, and every call is given the name exactly as Windows listed it. A connection to another PC's printer is one Windows lists; its server is the one Windows has for it, never a name you type.",
         "What it changes, each planned first (or, for undo, checked against the journal and a fresh read) and journaled in the window's journal before and after, each through the window's own call: use-online (one printer's Use Printer Offline bit, with this token's rights), clear-my-jobs (this account's own jobs in one queue, at most 100), test-page (one sheet of paper, at most 12 a day per printer and per port), and from a shell that is already elevated the window's administrator fixes (clear-queue, switch-tcp, point-at, snmp-off, restart-spooler, add) and undo, done by the window's helper's own job functions inside this process, without a prompt: the shell's elevation was the person's yes. Unelevated, those answer needs_admin. VibePrint-cli.exe never asks for administrator rights itself: no prompt, no helper started, no pipe to it. Drivers are never installed or deleted.",
         "Background (cli_runs): restart-spooler and the purge step of clear-queue stop the Print Spooler, so they run in a detached copy of this exe that apply starts and waits for; the copy's run file (runs\\<id>.json in VibePrint's data folder, made and read through that folder held as itself, kept 30 days) carries the helper's request in and its answer out, and a killed apply never leaves the spooler stopped. One such copy at a time (busy, state cap). The copy carries out only the request whose SHA-256 the apply put on its command line.",
@@ -790,7 +790,7 @@ const KEY_WRITE_RIGHTS: u32 = 0x0002 | 0x0004 | 0x0020 | 0x0001_0000 | 0x0004_00
 /// kind not told (None), its rights and its flags.
 pub type KeyAce = (Who, Option<bool>, u32, u8);
 
-/// Whether the record store's key may be trusted (PRINTP-N-4): owned by Administrators, SYSTEM or
+/// Whether the record store's key may be trusted: owned by Administrators, SYSTEM or
 /// TrustedInstaller, a DACL present, and nobody else allowed to change it. `aces`: (who, allowed,
 /// mask, flags) of each entry; an entry of a kind not told (None) is untrusted.
 pub fn key_trusted(owner: Who, dacl: Option<&[KeyAce]>) -> bool {
@@ -904,7 +904,7 @@ fn hklm_key_trusted() -> Result<bool, u32> {
     Ok(key_trusted(who_of(owner), Some(&aces)))
 }
 
-/// The key made with its own protected security descriptor (PRINTP-N-4): owner Administrators,
+/// The key made with its own protected security descriptor: owner Administrators,
 /// Administrators and SYSTEM full control, Users read; nothing inherited.
 fn hklm_create() -> Result<(), u32> {
     use windows_sys::Win32::Security::{ACL, ACL_REVISION, AddAccessAllowedAceEx, InitializeAcl, InitializeSecurityDescriptor, SE_DACL_PROTECTED, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SetSecurityDescriptorControl, SetSecurityDescriptorDacl, SetSecurityDescriptorOwner};
@@ -1285,7 +1285,7 @@ impl Services {
     }
 
     /// Whether the elevated-shell rule binds this shell's plans: an elevated token, or one that
-    /// cannot be told but may write the administrator-only store (PRINTP-N-5: an unknown token
+    /// cannot be told but may write the administrator-only store (an unknown token
     /// that may not is treated as not elevated).
     fn bound(&self) -> bool {
         match self.elevated {
@@ -1626,7 +1626,7 @@ fn status_off_pc() -> core::Failure {
     core::Failure::refused("VibePrint's data folder is on another computer (this user's profile is kept on a server), so no printer was asked; status --no-probe reads Windows only and needs nothing there.", "profile_off_pc").with_items(vec![obj! { "answers_with" => "--no-probe" }])
 }
 
-// ---------- the own network (F14) ----------
+// ---------- the own network ----------
 
 /// An IPv4-mapped IPv6 address as the IPv4 address it is; any other as it is.
 fn canonical(ip: IpAddr) -> IpAddr {
@@ -1667,7 +1667,7 @@ fn special6(a: &Ipv6Addr) -> bool {
         || (s[..6] == [0, 0, 0, 0, 0, 0] && !a.is_loopback() && !a.is_unspecified())
 }
 
-/// Where `ip` is, and whether it is asked (F14 at the window's parity: the window asks every
+/// Where `ip` is, and whether it is asked (at the window's parity: the window asks every
 /// printer at the address its port names, and its Add by IP any unicast IPv4 address): `Ok` with
 /// the network word (`own`: on the subnet of an own adapter, `Adapter::own`; `other`: anywhere
 /// else, routed or through a VPN; `loopback`; `this_pc`), `Err` with why for an address that is
@@ -1787,7 +1787,7 @@ impl Show {
     /// address: a model (IPP's make-and-model, or sysDescr standing in for it), a printer's
     /// location and comment. The known-address rule (`mask_own_digits`) and, known or not, only a
     /// run of 6 or 12 hex digits standing alone in parentheses ("Model (1A2B3C)"): the tail rule
-    /// would garble a real model such as `CX622ade` or "Firmware 231015" (PRINT-N-9).
+    /// would garble a real model such as `CX622ade` or "Firmware 231015".
     fn written(self, s: &str, cap: usize, mac: Option<&Mac>) -> String {
         self.masked(s, cap, mac, true)
     }
@@ -1929,7 +1929,7 @@ fn mask6(a: &Ipv6Addr) -> Option<String> {
     Some(g.join(":"))
 }
 
-/// Keys for hardware addresses (F11): `n1`, `n2`, ... in the order each is first seen, never made
+/// Keys for hardware addresses: `n1`, `n2`, ... in the order each is first seen, never made
 /// from the address; at most `KEYS_MAX` (an address past them has none).
 #[derive(Default)]
 struct Keys {
@@ -2023,7 +2023,7 @@ fn pacing_refused(word: &'static str) -> Failure {
     Failure::new("refused", PACING_REFUSED).with_state(word)
 }
 
-/// `own_folder`'s refusal of the data folder (audit C-Print-1): its own word.
+/// `own_folder`'s refusal of the data folder: its own word.
 fn folder_refused(r: guard::WalkRefusal) -> Failure {
     use guard::WalkRefusal as W;
     match r {
@@ -2034,7 +2034,7 @@ fn folder_refused(r: guard::WalkRefusal) -> Failure {
     }
 }
 
-/// A held operation's refusal on the lock or the record (audit C-Print-2, C-Print-3): its own
+/// A held operation's refusal on the lock or the record: its own
 /// word, Windows' error as `io`.
 fn at_refused(e: guard::AtError) -> Failure {
     use guard::AtError as A;
@@ -2056,7 +2056,7 @@ fn names_of(f: &std::fs::File) -> Option<u32> {
     (unsafe { GetFileInformationByHandle(f.as_raw_handle() as _, &mut info) } != 0).then_some(info.nNumberOfLinks)
 }
 
-/// The floor's record, read through the held folder (audit B-Print-1): opened as itself
+/// The floor's record, read through the held folder: opened as itself
 /// (`open_at`: a link of any kind, a folder or a placeholder refused, never followed), a hard link
 /// refused (`link`), at most `FLOOR_CAP` bytes as `read_capped_at` reads. Not there: empty. Over
 /// the cap: garbage, read as empty.
@@ -2523,7 +2523,7 @@ fn printer_json(v: &PrinterView, a: &StatusArgs, keys: &mut Keys, svc: &Services
     let spooler_rule = line.code.starts_with("spooler_");
     let (vstate, vcode, vfix) = {
         let mut s = state_word(line.state);
-        // Green waits for every answer (the window's AUDIT-1 PRINT-7): a network printer whose
+        // Green waits for every answer (as in the window): a network printer whose
         // device was not asked is never ok from Windows' word alone.
         if network && basis == "windows" && matches!(s, "ok" | "quiet") && !spooler_rule {
             s = "unknown";
@@ -2648,7 +2648,7 @@ fn port_json(r: &Row, show: Show, keys: &mut Keys) -> J {
             "port_number" => t.port_number,
             "snmp_check" => obj! {
                 "on" => t.snmp,
-                // Never the community itself (a password on networks that change it, F9).
+                // Never the community itself (a password on networks that change it).
                 "community" => if t.community.is_empty() || t.community == crate::snmp::COMMUNITY { "public" } else { "custom" },
             },
         }
@@ -2922,7 +2922,7 @@ fn find_withheld(private: bool) -> J {
     core::withheld(private, &["mac", "uuid", "ipv6", "web_path", "names_mac"])
 }
 
-/// Why an adapter is left out of `find`, or None for one it searches (F14).
+/// Why an adapter is left out of `find`, or None for one it searches.
 fn find_skip(a: &Adapter) -> Option<&'static str> {
     if !a.own() {
         return Some(not_own_kind(a.kind()));
@@ -3241,7 +3241,7 @@ fn this_pid() -> u32 {
 }
 
 /// The spooler is up, as the window's fixes judge it: running, or its state unknown while the
-/// printers were listed (AUDIT-1 PRINT-6).
+/// printers were listed.
 fn spooler_up(snap: &Snapshot) -> bool {
     snap.spooler.running() || (matches!(snap.spooler, Spooler::Unknown(_)) && matches!(snap.list, List::Printers(_)))
 }
@@ -3314,7 +3314,7 @@ fn from_hex(s: &str, max: usize) -> Option<Vec<u8>> {
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()
 }
 
-// ---------- the writers: the journal (F17, F22) ----------
+// ---------- the writers: the journal ----------
 
 fn journal_path(svc: &Services) -> PathBuf {
     svc.paths.local_data.join("journal.json")
@@ -3367,7 +3367,7 @@ fn journal_outcome(svc: &Services, e: Entry) -> bool {
 const SETTLED_FIXES: &[&str] = &["printer-online", "jobs-delete", "test-page", "queue-clear", "spooler-restart", "port-to-tcp", "port-set", "port-address", "port-snmp-off", "port-snmp-on", "printer-add", "printer-delete"];
 
 /// This PC's pending entries of `SETTLED_FIXES` whose writer is gone (a command killed between
-/// its pending entry and its outcome, F22), settled by what `snap` shows now, in one
+/// its pending entry and its outcome), settled by what `snap` shows now, in one
 /// `update_locked`, and only while the journal read there still holds each pending with its
 /// writer gone (`Journal::settle_orphan`). An administrator fix is not settled while a background
 /// copy runs (it may be that fix's step, still at work). Best effort: a journal that cannot be read
@@ -3400,7 +3400,7 @@ fn settle_interrupted(svc: &Services, snap: &Snapshot) -> Vec<u64> {
 
 /// One interrupted entry, settled honestly by what Windows shows now: use-online done when the
 /// printer is no longer set to use offline, failed when it still is; jobs-delete failed when every
-/// planned job is still in the queue, else unknown (a job gone may have printed: PRINTW-N-4), its
+/// planned job is still in the queue, else unknown (a job gone may have printed), its
 /// planned count taken out of `new` so the window's History never says it deleted them; a test
 /// page done when the page is in the queue; a spooler restart done when the spooler runs; any
 /// other administrator fix unknown (whether its step went through cannot be told from one read);
@@ -3466,7 +3466,7 @@ struct CliSink<'a> {
     entry: std::sync::Mutex<Option<u64>>,
     /// That entry's last state as written (its outcome).
     state: std::sync::Mutex<Option<String>>,
-    /// That entry as this sink last wrote it (PRINTP-N-2: what the fix's record binds, never a
+    /// That entry as this sink last wrote it (what the fix's record binds, never a
     /// read of the journal after).
     outcome: std::sync::Mutex<Option<Entry>>,
     /// Why the pending entry was not written.
@@ -3696,7 +3696,7 @@ impl Cli<'_> {
         }
     }
 
-    /// PRINTP-N-3: the copy's answer comes back through a file any program of the account could
+    /// The copy's answer comes back through a file any program of the account could
     /// rewrite, so a "done" is not taken on its word: it is held to what Windows shows now, as a
     /// killed run is settled. A restart is done only while the Print Spooler runs; a purge's jobs
     /// left are the queue's live count (the answer's other words stay as detail).
@@ -3922,7 +3922,7 @@ fn undo_check(e: &Entry, all: &[Entry], snap: &Snapshot) -> Result<crate::journa
     crate::journal::undo(e, all, &crate::journal::Now { port_of: &port_of, tcp_of: &tcp_of, port_exists: &exists }).map_err(|w| if w.contains("community") { "its SNMP community is not one VibePrint can set (1 to 32 plain characters)".to_string() } else { w })
 }
 
-// ---------- the writers: plan files (F19) ----------
+// ---------- the writers: plan files ----------
 
 /// A saved plan, `<local_data>\plans\<id>.json`: what `apply` may do and what it was planned on.
 /// `apply` trusts none of it: it re-reads Windows and judges every row again (the administrator
@@ -3959,7 +3959,7 @@ struct PlanFile {
     /// (`fixes::Plan0::device`: mac, model, uuid, serial), recorded with the fix as the window
     /// records it.
     device: std::collections::BTreeMap<String, String>,
-    /// `plan_digest` of everything above (PRINTW-N-6): a file edited by hand no longer matches it.
+    /// `plan_digest` of everything above: a file edited by hand no longer matches it.
     /// A check against accidents and casual edits, not a signature.
     digest: String,
 }
@@ -4036,7 +4036,7 @@ fn entry_digest(e: &Entry) -> Option<String> {
     crate::trust::sha256_bytes(&body)
 }
 
-/// The store kept small (PRINTP-N-4), at each command of a bound shell: `plan-<id>` values whose
+/// The store kept small, at each command of a bound shell: `plan-<id>` values whose
 /// plan expired go, and `fix-<id>` values whose journal entry is gone or no longer done (judged
 /// only on a journal that was read); at most `RECORDS_MAX` looked at. Best effort.
 fn prune_records(svc: &Services) {
@@ -4173,7 +4173,7 @@ struct Claim {
 }
 
 impl Claim {
-    /// The mark says `started`. False when it could not be written (PRINTW-N-5): the plan still
+    /// The mark says `started`. False when it could not be written: the plan still
     /// counts as applied through its journal entry (`old.plan`), and the result says so
     /// (`plan_marked` false).
     fn started(&mut self, entry: u64) -> bool {
@@ -4198,8 +4198,8 @@ impl Drop for Claim {
 /// Claim plan `id`. A plan is applied once: a mark that says `started` or `done` (or cannot be
 /// read), or a journal entry of this PC that names the plan, means applied (`done`); a mark that
 /// says `claimed` with no journal entry naming the plan is from an apply that ended before it
-/// journaled anything, and is claimed again. The journal is read only once `<id>.lock` is held
-/// (PRINTW-N-5), so no other apply of the plan can journal it between the look and the claim; a
+/// journaled anything, and is claimed again. The journal is read only once `<id>.lock` is held,
+/// so no other apply of the plan can journal it between the look and the claim; a
 /// journal that cannot be read now refuses the claim.
 fn claim_plan(plans: guard::OwnFolder, id: &str, svc: &Services) -> Result<Claim, Failure> {
     let lock = match plans.lock(&format!("{id}.lock")) {
@@ -4941,7 +4941,7 @@ fn apply_jobs(svc: &Services, plan: &PlanFile, p: &Printer, snap: &Snapshot, me:
             printer: p.name_string(),
             old: map_of(&[("count", todo.len().to_string()), ("jobs", todo.iter().map(u32::to_string).collect::<Vec<_>>().join(",")), ("plan", plan.id.clone()), ("plan_digest", plan.digest.clone())]),
             // `count` is the words the window's History drops into "Deleted {count} of your own
-            // jobs" whatever the state (PRINTW-N-4/7): "up to N" while pending, the exact number at
+            // jobs" whatever the state: "up to N" while pending, the exact number at
             // the outcome; the plain planned number is in `planned`, which the window ignores.
             new: map_of(&[("count", format!("up to {}", todo.len())), ("planned", todo.len().to_string())]),
             state: "pending".into(),
@@ -5054,7 +5054,7 @@ fn apply_admin(svc: &Services, plan: &PlanFile, p: Option<&Printer>, claim: &mut
 }
 
 /// The fix of journal entry `e` recorded in the administrator-only store (`fix-<id>`, the SHA-256
-/// of the outcome entry the sink itself wrote: PRINTP-N-2). False when it could not be.
+/// of the outcome entry the sink itself wrote). False when it could not be.
 fn record_fix(svc: &Services, e: &Entry) -> bool {
     let Some(sha) = entry_digest(e) else { return false };
     svc.pc.record_put(&fix_record(e.id), &bound_value(&sha, svc.now())).is_ok()
@@ -5103,7 +5103,7 @@ fn undo_run(id: u64, svc: &Services) -> Result<Outcome<J>, Failure> {
     };
     let sink = CliSink::new(svc, None);
     let printer = (!e.printer.is_empty()).then(|| units_of(&e.printer));
-    // PRINTP-N-1: the very entries checked above (the record bound THIS entry) are the ones the
+    // The very entries checked above (the record bound THIS entry) are the ones the
     // window's run undoes from; the journal is not read again before the change.
     let ran = run_fix(svc, entries, &FixKind::Undo { entry: id }, printer.as_deref(), "", "", &std::collections::BTreeMap::new(), &sink)?;
     if ran.state == "done" {
@@ -5147,7 +5147,7 @@ fn virtual_driver(driver: &str, monitor: &str) -> bool {
 const PAGE_DAY_MAX: usize = 12;
 const DAY_MS: i64 = 86_400_000;
 
-/// The test page's daily ceiling (F23, kept as built): under `cli-page.lock`, the record
+/// The test page's daily ceiling (kept as built): under `cli-page.lock`, the record
 /// `cli-page-floor.json` (each key with the times of its pages in the last 24 hours) read through
 /// the data folder held as itself; refused `too_soon` when any key has had 12 in the last 24
 /// hours (`retry_after_ms`); otherwise this page is recorded under every key and written before
@@ -5224,8 +5224,8 @@ fn test_page_run(name: &[u16], svc: &Services) -> Result<Outcome<J>, Failure> {
         Kind::Shared => return Err(Failure::refused("That printer is a connection to another PC's printer, where the window prints no test page either; nothing was sent.", "needs_window")),
         Kind::Other => return Err(Failure::refused("That printer's port is of a kind VibePrint does not know, so nothing was sent.", "not_a_device")),
     }
-    // A fax, PDF, XPS or similar driver (or monitor) on a real device's port too (PRINTW-N-1:
-    // `classify` decides by the port first): such a driver may open a dialog.
+    // A fax, PDF, XPS or similar driver (or monitor) on a real device's port too
+    // (`classify` decides by the port first): such a driver may open a dialog.
     if virtual_driver(&p.driver, &port.monitor) {
         return Err(Failure::refused("That printer writes a file, sends a fax or asks where to (a virtual printer by its driver), so nothing was sent.", "virtual_printer"));
     }

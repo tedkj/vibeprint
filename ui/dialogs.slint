@@ -216,7 +216,7 @@ export component JournalDialog {
     callback clicked(int);
     callback undo();
     callback closed();
-    // Up/Down/Home/End on the entries (X15A11Y-2): the row Rust picked, or -1 for another key.
+    // Up/Down/Home/End on the entries: the row Rust picked, or -1 for another key.
     callback key(string) -> int;
     Dialog {
         width: root.width;
@@ -229,7 +229,7 @@ export component JournalDialog {
             height: 280px;
             border-width: 1px;
             border-color: Theme.line;
-            // A Tab stop, so the keyboard can pick an older entry to undo (X15A11Y-2); Escape
+            // A Tab stop, so the keyboard can pick an older entry to undo; Escape
             // goes on to the dialog.
             fs := FocusScope {
                 accessible-role: AccessibleRole.list;

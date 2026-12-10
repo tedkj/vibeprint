@@ -1,4 +1,4 @@
-//! Find printers on the LAN (SPEC section 3): an mDNS browse per up IPv4 adapter, and a port
+//! Find printers on the LAN: an mDNS browse per up IPv4 adapter, and a port
 //! probe (9100, 631, 515) of each adapter's subnet (a /24 or smaller whole; a larger one only in
 //! the /24 around this PC), 64 connects in flight, 400 ms each, paced. Responders are named by
 //! IPP's `printer-make-and-model` or SNMP's `sysDescr`, then ARP and the OUI table give the MAC
@@ -178,8 +178,8 @@ pub struct Installed {
     pub answers: Option<bool>,
     /// A Standard TCP/IP or WSD port (so "Point it here" applies).
     pub pointable: bool,
-    /// What Windows knows of its device (a device at its address must match it: AUDIT-1
-    /// PRINT-3).
+    /// What Windows knows of its device (a device at its address must match
+    /// it).
     pub known: crate::status::Known,
 }
 

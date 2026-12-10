@@ -5,7 +5,7 @@
 //! or when it is the first job and nothing about it has moved (pages printed, its size, its
 //! status) for 2 minutes while the printer is not paused. Bytes printed are not in `JOB_INFO_2`
 //! (only the change notification's `JOB_NOTIFY_FIELD_BYTES_PRINTED` has them), so v1 counts pages,
-//! size and status as progress (DECISIONS.md).
+//! size and status as progress.
 
 use std::collections::HashMap;
 

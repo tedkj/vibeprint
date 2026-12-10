@@ -1,4 +1,4 @@
-//! The admin steps, in a short-lived helper (the VibeLink pattern; SPEC section 5). The app never
+//! The admin steps, in a short-lived helper (the VibeLink pattern). The app never
 //! runs elevated. It creates a named pipe first (`\\.\pipe\vibeprint-<128-bit random>`, one
 //! instance, first instance only, remote clients rejected, a DACL for the current user's SID
 //! and elevated Administrators: an administrator's password typed at the prompt runs the helper
@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 pub const CONNECT_WAIT: Duration = Duration::from_secs(120);
 pub const PIPE_PREFIX: &str = r"\\.\pipe\vibeprint-";
 
-/// `Job` (its wire byte), `JOBS` and each job's `--helper` name from one list (review RRC-2), so
+/// `Job` (its wire byte), `JOBS` and each job's `--helper` name from one list, so
 /// `JOBS` can't miss a job: `from_name`, `from_byte` and the tests all go through it. A variant
 /// outside the list does not compile (`name` has no arm for it).
 macro_rules! jobs {
@@ -77,12 +77,12 @@ impl Job {
     }
 
     /// The helper ends itself at this age whatever happens. The jobs that stop the spooler
-    /// also cover every dependent's stop and start at their full waits (AUDIT-1 R-PRINT-5): the
+    /// also cover every dependent's stop and start at their full waits: the
     /// watchdog never ends a helper that is starting the dependents again.
     pub fn hard_limit(self) -> Duration {
         let dependents = DEPENDENT_WAIT * 2 * MAX_DEPENDENTS as u32;
         match self {
-            // And the further wait for a stop the spooler took but did not finish (FEC3).
+            // And the further wait for a stop the spooler took but did not finish.
             Job::QueueClear => Duration::from_secs(90) + SPOOLER_LATE_STOP_WAIT + dependents,
             Job::SpoolerRestart => Duration::from_secs(60) + SPOOLER_LATE_STOP_WAIT + dependents,
             Job::PrinterAdd => Duration::from_secs(60),
@@ -439,7 +439,7 @@ pub enum Stage {
     StopSpooler = 8,
     StartSpooler = 9,
     ConfigSpooler = 10,
-    /// The spooler took the stop but was still on its way down after the further wait (FEC3).
+    /// The spooler took the stop but was still on its way down after the further wait.
     StopLate = 11,
 }
 
@@ -477,8 +477,8 @@ pub struct JobResult {
     pub port: Option<String>,
     /// That port existed with the same address and was reused.
     pub reused: bool,
-    /// A reused port as it was kept (its own protocol and SNMP check, not the planned ones:
-    /// AUDIT-1 PRINT-8): "RAW 9100", "LPR queue 'lp'".
+    /// A reused port as it was kept (its own protocol and SNMP check, not the planned
+    /// ones): "RAW 9100", "LPR queue 'lp'".
     pub reused_protocol: Option<String>,
     pub reused_snmp: Option<bool>,
     /// queue-clear: the spooler's own purge ran.
@@ -486,7 +486,7 @@ pub struct JobResult {
     /// queue-clear: jobs were still there after it (so the spooler was stopped).
     pub stopped: bool,
     /// queue-clear: how many spool files were removed and how many shadow files were left
-    /// (with why), and the first `NAMES` of each by name (AUDIT-1 PRINT-10: the counts are
+    /// (with why), and the first `NAMES` of each by name (the counts are
     /// whole, the names never more than the app takes).
     pub removed_count: u32,
     pub left_count: u32,
@@ -495,12 +495,12 @@ pub struct JobResult {
     /// queue-clear: jobs still in the queue at the end; None when that could not be read.
     pub remaining: Option<u32>,
     /// queue-clear: the spool folder could not be listed (the Win32 code): nothing in it was
-    /// deleted or looked at (FEC4).
+    /// deleted or looked at.
     pub spool_unread: Option<u32>,
     /// spooler-restart: its start type was set to Automatic first.
     pub enabled: bool,
     /// The services that depended on the spooler and ran before it was stopped: started again,
-    /// and those that did not start (AUDIT-1 PRINT-2).
+    /// and those that did not start.
     pub restarted: Vec<String>,
     pub not_restarted: Vec<String>,
 }
@@ -519,7 +519,7 @@ pub const DEPENDENT_WAIT: Duration = Duration::from_secs(10);
 pub const SPOOLER_STOP_WAIT: Duration = Duration::from_secs(30);
 pub const SPOOLER_START_WAIT: Duration = Duration::from_secs(25);
 /// A stop the spooler took but did not finish within `SPOOLER_STOP_WAIT` (a hung driver or port
-/// monitor) is waited for this much longer, then the spooler is started again (FEC3).
+/// monitor) is waited for this much longer, then the spooler is started again.
 pub const SPOOLER_LATE_STOP_WAIT: Duration = Duration::from_secs(60);
 /// What `stop` answers when the spooler took the stop but did not get there in time.
 const ERROR_SERVICE_REQUEST_TIMEOUT: u32 = 1053;
@@ -556,7 +556,7 @@ pub enum Msg {
     Hello { pid: u32 },
     Done(JobResult),
     Refused(Reason),
-    /// `after`: what the job did before the error (AUDIT-1 R-PRINT-6).
+    /// `after`: what the job did before the error.
     Error { stage: Stage, code: u32, after: Option<Box<JobResult>> },
 }
 
@@ -688,7 +688,7 @@ impl Decoder {
 
 /// The helper's command line, `--helper <job> <pipe>`: the one copy of its shape. The elevated
 /// relaunch passes it (joined with spaces: no part has one) and the pe test starts the exe with
-/// it, so the two can't drift apart (review RRC-1).
+/// it, so the two can't drift apart.
 pub fn args(job: Job, pipe: &str) -> [String; 3] {
     ["--helper".into(), job.name().into(), pipe.into()]
 }
@@ -750,7 +750,7 @@ pub enum Outcome {
     /// It did not happen (why, in words).
     Failed(String),
     /// It failed after it had stopped the spooler: why, and what it did till then (the
-    /// dependents started again or not, the spool files removed: AUDIT-1 R-PRINT-6).
+    /// dependents started again or not, the spool files removed).
     FailedAfter(String, Box<JobResult>),
     /// The helper refused: a parameter did not hold against its fresh read.
     Refused(Reason),
@@ -843,7 +843,7 @@ impl PortConfig {
 }
 
 /// The spool folder's files: each name, and for a shadow file the printer it names (or why it
-/// was not read). Parsed as read: no file's bytes are held (AUDIT-1 PRINT-5).
+/// was not read). Parsed as read: no file's bytes are held.
 pub type SpoolFiles = Vec<(String, Result<Vec<u16>, String>)>;
 
 /// The spooler calls the jobs make (the helper's real one; the tests' scripted one).
@@ -899,7 +899,7 @@ fn restart_dependents(spool: &dyn Spool, deps: &[String], r: &mut JobResult) {
 /// Stop the spooler (its running dependents first, into `deps`). A stop it took but did not
 /// finish within `SPOOLER_STOP_WAIT` (a hung driver or port monitor: the very case a stuck queue
 /// comes from) is waited for further, so the caller starts it again once it is down; never
-/// left on its way down with the words "did not stop" (FEC3).
+/// left on its way down with the words "did not stop".
 fn stop_spooler(spool: &dyn Spool, deps: &mut Vec<String>) -> Result<(), Fail> {
     match spool.stop_spooler(SPOOLER_STOP_WAIT, deps) {
         Err(ERROR_SERVICE_REQUEST_TIMEOUT) => spool.wait_spooler_stopped(SPOOLER_LATE_STOP_WAIT).map_err(|_| Fail::Error(Stage::StopLate, 0)),
@@ -921,7 +921,7 @@ enum Fail {
     Refused(Reason),
     Error(Stage, u32),
     /// An error after the spooler was stopped: what was done till then goes with it (the
-    /// dependents started again or not, the spool files removed: AUDIT-1 R-PRINT-6).
+    /// dependents started again or not, the spool files removed).
     ErrorAfter(Stage, u32, Box<JobResult>),
 }
 
@@ -1022,7 +1022,7 @@ fn run_job(spool: &dyn Spool, job: Job, p: &Params) -> Result<JobResult, Fail> {
             let mut new = PortConfig::from_tcp(&port, &c);
             new.snmp = on;
             if on {
-                // The recorded community, never `public` over a custom one (AUDIT-1 PRINT-12).
+                // The recorded community, never `public` over a custom one.
                 new.community = p.community.clone().unwrap();
                 new.snmp_index = new.snmp_index.max(1);
             }
@@ -1081,7 +1081,7 @@ fn run_job(spool: &dyn Spool, job: Job, p: &Params) -> Result<JobResult, Fail> {
                 r.purged = true;
             }
             // Up to 10 s for the spooler's own way to finish. A count that cannot be read is
-            // told: the spooler is never stopped on it (AUDIT-1 PRINT-15).
+            // told: the spooler is never stopped on it.
             let mut left = spool.job_count(&l.name).map_err(read)?;
             for _ in 0..20 {
                 if left == 0 {
@@ -1098,7 +1098,7 @@ fn run_job(spool: &dyn Spool, job: Job, p: &Params) -> Result<JobResult, Fail> {
             r.stopped = true;
             let mut deps = Vec::new();
             let done = stop_spooler(spool, &mut deps).and_then(|()| {
-                // A folder that cannot be listed is said, never taken for an empty one (FEC4).
+                // A folder that cannot be listed is said, never taken for an empty one.
                 let files = spool.spool_files().unwrap_or_else(|e| {
                     r.spool_unread = Some(e);
                     Vec::new()
@@ -1269,7 +1269,7 @@ mod sys {
         }
     }
 
-    /// The path the helper is started from: this exe's final path (VibeLink R-LINK-1: the
+    /// The path the helper is started from: this exe's final path (as in VibeLink: the
     /// elevated session has its own drive letters).
     pub fn launch_path() -> Option<Vec<u16>> {
         own_exe().map(|p| launch_path_of(&p))

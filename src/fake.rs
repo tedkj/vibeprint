@@ -501,7 +501,7 @@ impl FakeNet {
                         state: Some(3),
                         reasons: vec!["marker-supply-low-warning".into()],
                         make_model: Some("Canon GX6000 series".into()),
-                        // The WSD record's uuid, as a Canon's has it (AUDIT-1 R-PRINT-2; a made-up one, with a
+                        // The WSD record's uuid, as a Canon's has it (a made-up one, with a
                         // documentation MAC as its node).
                         uuid: Some("urn:uuid:00000000-0000-1000-8000-00005e0053c9".into()),
                         markers: vec![("Black".into(), 40), ("Cyan".into(), 12), ("Magenta".into(), 70), ("Yellow".into(), 66)],

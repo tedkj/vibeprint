@@ -1,4 +1,4 @@
-//! The journal (`journal.json`, SPEC section 4): every fix with its old and new values, written
+//! The journal (`journal.json`): every fix with its old and new values, written
 //! before it runs ("pending") and after ("done", "failed", ...), per PC by its MachineGuid (a
 //! portable stick's journal holds several PCs; each sees its own). It follows the state-file
 //! rules through `prefs::Store`: an unreadable file is never written over (the changes wait in
@@ -8,7 +8,7 @@
 //! Undo is offered only while what the fix set is still what Windows has (checked against the
 //! newest read, and again by the helper). Driver installs and deletes are never done.
 //!
-//! The window and VibePrint-cli.exe may both write the file (F17): the store takes the journal's
+//! The window and VibePrint-cli.exe may both write the file: the store takes the journal's
 //! lock across processes around every write (`open`: a `locked` store), a new entry's id is chosen
 //! under it from the file as it is then (`add`, `add_new`), and a pending entry names the program
 //! making its change (`owner`), so nobody else settles it while that program runs.
@@ -45,7 +45,7 @@ pub struct Entry {
     pub note: String,
     /// For an undo: the entry it undid.
     pub undoes: Option<u64>,
-    /// While pending: the program making the change (pid and start, F26), so nobody else settles
+    /// While pending: the program making the change (pid and start), so nobody else settles
     /// it while that program runs. None once it has an outcome, and in entries from before it was
     /// kept; never written when None, so other entries keep their old shape.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -78,8 +78,8 @@ impl Journal {
     }
 
     /// A new entry of `pc`'s, its id chosen from the entries there now (`next_id`: past every id
-    /// `pc` has, at least `now_ms`): the id. Called on the file as read under the journal's lock
-    /// (F17), so another program's entry of the same millisecond keeps its own id.
+    /// `pc` has, at least `now_ms`): the id. Called on the file as read under the journal's lock,
+    /// so another program's entry of the same millisecond keeps its own id.
     pub fn add(&mut self, pc: &str, e: Entry, now_ms: u64) -> u64 {
         let id = next_id(&self.of(pc), now_ms);
         self.put(pc, Entry { id, ..e });
@@ -90,7 +90,7 @@ impl Journal {
     /// (the file as read just now, under the journal's lock) still holds it pending and its writer
     /// is gone (`gone` on its owner; an entry without one was written before owners were kept):
     /// an entry another program is still working on, or one it finished meanwhile, is never
-    /// written over, and one no longer there is not put back (F17). True when replaced. (The
+    /// written over, and one no longer there is not put back. True when replaced. (The
     /// window settles nothing today: a pending entry stays pending in the Journal.)
     pub fn settle_orphan(&mut self, pc: &str, settled: Entry, gone: &dyn Fn(&Owner) -> bool) -> bool {
         match self.pcs.get_mut(pc).and_then(|v| v.iter_mut().find(|x| x.id == settled.id)) {
@@ -102,7 +102,7 @@ impl Journal {
         }
     }
 
-    /// Room for about `over` more bytes of the written file (RIB-1): the oldest entries of the
+    /// Room for about `over` more bytes of the written file: the oldest entries of the
     /// other PCs go first (by time, then id), never one of `me`'s, so this PC's pending fixes
     /// and Undo history stay. How many went; 0 when no other PC has any left.
     pub fn make_room(&mut self, me: &str, over: usize) -> usize {
@@ -144,8 +144,8 @@ pub type Store = crate::prefs::Store<Journal>;
 
 /// The journal file's store for this PC (`me`, its MachineGuid): a write that would pass
 /// `prefs::MAX_FILE` drops the oldest entries of other PCs first (`Journal::make_room`), so the
-/// app never writes a journal it would then call garbled (RIB-1). Every write under the
-/// journal's lock (`locked`): VibePrint-cli.exe may write the file too (F17).
+/// app never writes a journal it would then call garbled. Every write under the
+/// journal's lock (`locked`): VibePrint-cli.exe may write the file too.
 pub fn open(path: std::path::PathBuf, me: &str) -> Store {
     let me = me.to_string();
     Store::new(path).with_fit(std::sync::Arc::new(move |j: &mut Journal, over| j.make_room(&me, over))).locked()
@@ -166,7 +166,7 @@ pub fn add_new(pc: &str, e: Entry, now_ms: u64) -> (crate::prefs::Change<Journal
     (change, chosen)
 }
 
-/// The toast when a write made room (RIB-1).
+/// The toast when a write made room.
 pub fn trimmed_words(n: usize) -> String {
     format!("journal.json was getting too large to read back: removed the oldest {} of other PCs. This PC's fixes are all kept.", crate::text::count(n, "entry", "entries"))
 }
@@ -242,7 +242,7 @@ pub fn undo(e: &Entry, all: &[Entry], now: &Now) -> Result<Undo, String> {
                 return Ok(Undo::Snmp { port: new("port"), on: false, community: String::new() });
             }
             // Turning it back on: never offered for a community the helper would refuse
-            // (AUDIT-1 R-PRINT-7: a vendor tool can set one longer or not ASCII).
+            // (a vendor tool can set one longer or not ASCII).
             let community = [old("community"), kept, "public".into()].into_iter().find(|c| !c.is_empty()).unwrap_or_default();
             if !crate::helper::valid_community(&community) {
                 return Err(format!("its SNMP community ('{}') is not one VibePrint can set (1 to 32 plain characters): turn the check on in the port's settings", crate::text::clean_max(&community, 40)));

@@ -345,7 +345,7 @@ impl Gathered {
         }
     }
 
-    /// A host's addresses; a flood of new names past `MAX_HOSTS` is dropped (AUDIT-1 PRINT-11).
+    /// A host's addresses; a flood of new names past `MAX_HOSTS` is dropped.
     fn host(&mut self, name: &str) -> Option<&mut (Vec<Ipv4Addr>, Vec<Ipv6Addr>)> {
         let key = name.to_ascii_lowercase();
         if self.hosts.len() >= MAX_HOSTS && !self.hosts.contains_key(&key) {

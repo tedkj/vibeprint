@@ -92,7 +92,7 @@ fn change_printer(name: &[u16], f: impl FnOnce(&mut PRINTER_INFO_2W)) -> Result<
 /// The steps of a service stop over its calls: the real ones in `service::stop`, the fake's in
 /// the tests, so both take the same path. Stopped already: done. On its way down already (a stop
 /// asked for before, the state the StopLate words leave the spooler in): only the wait for
-/// stopped, since a stopping service takes no stop control (1061, review RVC4: the Restart
+/// stopped, since a stopping service takes no stop control (1061: the Restart
 /// spooler those words send the user to failed on exactly that, and nothing started the spooler
 /// once it was down). Otherwise the stop control (`control` stops the running dependents
 /// first), then the wait. A refused control still goes on to the wait when the service is not
@@ -189,7 +189,7 @@ mod service {
 
     /// Stop the service (and the running services that depend on it first), wait up to `wait`.
     /// Every dependent that was running goes into `stopped` before it is stopped, so the caller
-    /// starts exactly those again, on every path (AUDIT-1 PRINT-2).
+    /// starts exactly those again, on every path.
     pub fn stop(name: &str, wait: Duration, stopped: &mut Vec<String>) -> Result<(), u32> {
         let s = open(name, SERVICE_STOP | SERVICE_QUERY_STATUS | SERVICE_ENUMERATE_DEPENDENTS)?;
         stop_steps(
@@ -249,8 +249,8 @@ mod service {
 pub const READ_CAP: usize = 64 * 1024 * 1024;
 
 /// The spool folder `dir`: every file's name (10 000 at most) and, for a shadow file, the
-/// printer it names or why not. Each shadow file is parsed as it is read and its bytes dropped
-/// (AUDIT-1 PRINT-5); past `cap` bytes read in all, the rest are left, not read.
+/// printer it names or why not. Each shadow file is parsed as it is read and its bytes
+/// dropped; past `cap` bytes read in all, the rest are left, not read.
 pub fn read_spool_dir(dir: &std::path::Path, cap: usize) -> Result<crate::helper::SpoolFiles, u32> {
     let rd = std::fs::read_dir(dir).map_err(|e| e.raw_os_error().unwrap_or(0) as u32)?;
     let mut out = Vec::new();

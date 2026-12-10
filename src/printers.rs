@@ -4,7 +4,7 @@
 //!
 //! Level 4 lists the printers without asking any server (it is cached); level 2 is then read per
 //! printer: at once for local ones, and for connections on a thread of their own with a 5 s
-//! budget, so a shared printer whose server is down never holds the list (SPEC section 9).
+//! budget, so a shared printer whose server is down never holds the list.
 
 use crate::ports::Kind;
 
@@ -238,7 +238,7 @@ pub enum Spooler {
     /// Its state could not be read: why.
     Unknown(String),
     /// A read of the printers did not come back within this many seconds: a stuck job, port
-    /// monitor or driver hangs it (X15CON-3).
+    /// monitor or driver hangs it.
     Silent(u64),
 }
 
@@ -443,7 +443,7 @@ pub mod sys {
 
     /// `list`, with the connections' level 2 reads (each asks its connection's server) only when
     /// `connections` is set; without, a connection keeps what level 4 had. The default test reads
-    /// none, so it asks no server (review RX3).
+    /// none, so it asks no server.
     pub fn list_reading(connections: bool) -> List {
         let (buf, count) = match enum_printers(PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS, 4) {
             Ok(x) => x,

@@ -4,7 +4,7 @@
 //! elsewhere); a WSD port's device address from its PnP-X properties; an IPP port's host and path
 //! from its URL. The rules are plain Rust; `sys` reads.
 //!
-//! The WSD walk, as measured on Ted's 26200 (DECISIONS.md): the port's own devnode is
+//! The WSD walk, as measured on Ted's 26200: the port's own devnode is
 //! `SWD\PRINTENUM\<port name>`; its parent (`SWD\IPP\<uuid>` on 24H2 and later, else the
 //! `SWD\DAFWSDProvider\urn:uuid:<uuid>` device) carries `PKEY_PNPX_IpAddress`
 //! ({656A3BB3-ECC0-43FD-8477-4AE0404A96CD} 12297, a string list) and `PKEY_PNPX_PhysicalAddress`

@@ -1,4 +1,4 @@
-//! The fixes (SPEC section 4): what each will do in words (the confirm dialog), and the run:
+//! The fixes: what each will do in words (the confirm dialog), and the run:
 //! read again and refuse when what it was planned on changed (what was read is a plan, not a
 //! fact), journal it as pending, do it (unelevated where a user may, else one named helper job),
 //! journal what happened, and say in words what is now true.
@@ -98,7 +98,7 @@ pub fn plan(kind: &FixKind, c: &Context) -> Words {
     let undo_note = "It is written to the Journal, where Undo can put it back while nothing else changed it.".to_string();
     match kind {
         FixKind::ClearQueue if !c.server.is_empty() => {
-            // A shared printer: its queue lives on the PC that shares it (AUDIT-1 PRINT-9).
+            // A shared printer: its queue lives on the PC that shares it.
             let mine = c.jobs.iter().filter(|j| j.mine).count();
             let others = c.jobs.len() - mine;
             let mut steps = vec![format!("Delete your own {} (no administrator rights needed).", crate::text::count(mine, "job", "jobs"))];
@@ -133,7 +133,7 @@ pub fn plan(kind: &FixKind, c: &Context) -> Words {
             if *c.spooler == Spooler::Disabled {
                 steps.push("Its start type is Disabled: set it to Automatic first.".into());
             }
-            // A spooler that does not answer is up, only hung (X15CON-3).
+            // A spooler that does not answer is up, only hung.
             let up = c.spooler.running() || matches!(c.spooler, Spooler::Silent(_));
             if up {
                 steps.push("Stop the Print Spooler service (waiting up to 30 s), then start it again.".into());
@@ -209,7 +209,7 @@ pub struct Plan0<'a> {
     pub port: &'a str,
     pub old_address: &'a str,
     /// The identity of the device the printer is pointed at ("mac", "model", "uuid"): recorded
-    /// with the fix, so the status can tell it from another device later (AUDIT-1 PRINT-3).
+    /// with the fix, so the status can tell it from another device later.
     pub device: &'a BTreeMap<String, String>,
 }
 
@@ -275,17 +275,17 @@ fn map(pairs: &[(&str, String)]) -> BTreeMap<String, String> {
 
 /// Run a fix: the outcome in words, the journal as it now is (when it was written), whether
 /// journal.json turned out garbled on the way (kept aside: the window says so), and the read
-/// of what is now true (the window shows exactly that read: AUDIT-1 PRINT-13).
+/// of what is now true (the window shows exactly that read).
 pub fn run(r: &Run) -> (FixOutcome, Option<Journal>, bool, crate::controller::Snapshot) {
     // Restarting a spooler that does not answer: no read first. The read that hung may still
     // hold the one-read guard, so it would wait out READ_LIMIT before the restart even began
-    // (X15RFAMBC-2); a hung spooler is running, so there is nothing to turn on either.
+    //; a hung spooler is running, so there is nothing to turn on either.
     let mut fresh = if r.shown_silent && *r.plan.kind == FixKind::RestartSpooler {
         crate::controller::Snapshot::silent(crate::controller::READ_LIMIT)
     } else {
         r.sys.read()
     };
-    // A spooler state that could not be read is "could not tell": once more (AUDIT-1 PRINT-6).
+    // A spooler state that could not be read is "could not tell": once more.
     if matches!(fresh.spooler, Spooler::Unknown(_)) {
         fresh = r.sys.read();
     }
@@ -294,7 +294,7 @@ pub fn run(r: &Run) -> (FixOutcome, Option<Journal>, bool, crate::controller::Sn
 }
 
 /// Whether the helper takes `p` for `job` as the app would send it (never relaunch elevated
-/// for a request it must refuse: AUDIT-1 PRINT-9).
+/// for a request it must refuse).
 pub fn helper_takes(job: Job, p: &Params) -> bool {
     crate::helper::parse_request(&crate::helper::request(job, &[0; 16], p)[5..], job).is_some()
 }
@@ -394,7 +394,7 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
         },
         (FixKind::SwitchToTcp { ip, protocol, snmp }, _) => (map(&[("port", cur_port.clone())]), map(&[("address", ip.to_string()), ("protocol", protocol.word().into()), ("snmp", snmp.to_string())])),
         (FixKind::PointAt { ip }, _) => (map(&[("address", r.plan.old_address.to_string())]), map(&[("port", cur_port.clone()), ("address", ip.to_string())])),
-        // The community is recorded: Undo puts exactly it back (AUDIT-1 PRINT-12).
+        // The community is recorded: Undo puts exactly it back.
         (FixKind::SnmpOff, _) => (
             map(&[("snmp", "on".into()), ("community", port_now(&cur_port).and_then(|p| p.tcp).map(|t| t.community).unwrap_or_default())]),
             map(&[("port", cur_port.clone())]),
@@ -404,7 +404,7 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
         _ => (BTreeMap::new(), BTreeMap::new()),
     };
     // Its id is chosen when the pending entry is written, under the journal's lock, from the file
-    // as it is then (F17: an entry VibePrint-cli.exe added the same millisecond keeps its own).
+    // as it is then (an entry VibePrint-cli.exe added the same millisecond keeps its own).
     let id_floor = (r.now.max(0) as u64) * 1000;
     let mut entry = Entry {
         id: 0,
@@ -434,7 +434,7 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
     };
     // The pending entry is on disk before the fix runs, or the fix is not run: while the
     // journal's lock stays taken (another VibePrint program writing it) or a file not VibePrint's
-    // sits at its name, nothing is done (F17). A journal that cannot be written for another reason
+    // sits at its name, nothing is done. A journal that cannot be written for another reason
     // (a read-only stick, a file unreadable now) keeps the entry in memory, as always.
     entry.id = journal::next_id(r.entries, id_floor);
     if let Some(j) = r.journal {
@@ -451,7 +451,7 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
         r.sys.job(job, &p, r.hwnd, r.stop)
     };
     let pname = || name_units.clone();
-    // The journal's word when the step answered: a clear that left jobs is not done (FEC4).
+    // The journal's word when the step answered: a clear that left jobs is not done.
     let mut state_when_ok = "done";
     let outcome: Result<String, Outcome> = match kind {
         FixKind::TestPage => {
@@ -494,7 +494,7 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
                 Ok(format!("The queue of {shown} is empty ({} of your own deleted).", deleted))
             } else if let Some(p) = printer.as_ref().filter(|p| p.connection) {
                 // A shared printer's queue lives on the PC that shares it: other users' jobs are
-                // cleared there, never by the helper here (AUDIT-1 PRINT-9).
+                // cleared there, never by the helper here.
                 let server = clean_max(p.server.trim_start_matches('\\'), 60);
                 if deleted == 0 && jobs.iter().any(|j| j.mine) {
                     Err(Outcome::Failed("your own jobs could not be deleted".into()))
@@ -558,7 +558,7 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
                     None => Outcome::Failed(format!("the old address {address} is not one the port can take")),
                 },
                 journal::Undo::Snmp { port, on: false, .. } => helper(Job::PortSnmpOff, Params { port: Some(port.clone()), ..Params::default() }),
-                // The community `journal::undo` chose and checked (AUDIT-1 R-PRINT-7).
+                // The community `journal::undo` chose and checked.
                 journal::Undo::Snmp { port, on: true, community } => helper(Job::PortSnmpOn, Params { port: Some(port.clone()), community: Some(community.clone()), ..Params::default() }),
                 journal::Undo::Delete { printer, port } => helper(Job::PrinterDelete, Params { printer: Some(printer.encode_utf16().collect()), port: Some(port.clone()), ..Params::default() }),
             };
@@ -607,7 +607,7 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
 }
 
 /// How the printer now prints, from what the helper did: the planned protocol and SNMP check on
-/// a new port, a reused port's own (AUDIT-1 PRINT-8). The journal gets the same.
+/// a new port, a reused port's own. The journal gets the same.
 fn port_words(res: &JobResult, protocol: Protocol, snmp: bool, journal: &mut BTreeMap<String, String>) -> String {
     let (how, check) = match (res.reused, &res.reused_protocol) {
         (true, Some(p)) => (clean_max(p, 60), res.reused_snmp),
@@ -634,7 +634,7 @@ pub fn outcome_words(kind: &FixKind, o: &Outcome) -> (&'static str, String) {
         // Room for the helper's longest words of its own (what to do when another account's
         // administrator could not be let in).
         Outcome::Failed(e) => ("failed", format!("{what} failed: {}.", clean_max(e, 400))),
-        // What it did before the error is said too (AUDIT-1 R-PRINT-6).
+        // What it did before the error is said too.
         Outcome::FailedAfter(e, r) => {
             let removed = if r.removed_count > 0 { format!(" {} of its spool files had been deleted.", r.removed_count) } else { String::new() };
             ("failed", format!("{what} failed: {}.{removed}{}", clean_max(e, 200), dependents_words(r)))
@@ -669,7 +669,7 @@ fn dependents_words(r: &JobResult) -> String {
     s
 }
 
-/// queue-clear's result in words. "Cleared" only when no job is left (FEC4): jobs still there
+/// queue-clear's result in words. "Cleared" only when no job is left: jobs still there
 /// is "could not be cleared", a queue not read after is "not known".
 pub fn clear_words(shown: &str, r: &JobResult) -> String {
     let removed = r.removed_count;
@@ -696,7 +696,7 @@ pub fn clear_words(shown: &str, r: &JobResult) -> String {
     s
 }
 
-/// The journal's word for a clear the helper finished: done only when no job is left (FEC4).
+/// The journal's word for a clear the helper finished: done only when no job is left.
 fn clear_state(r: &JobResult) -> &'static str {
     match r.remaining {
         Some(0) => "done",
