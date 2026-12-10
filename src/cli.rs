@@ -1216,6 +1216,8 @@ pub struct Services {
     pub paths: crate::host::Paths,
     /// A portable copy's exe folder: its `VibePrint-data` is made right before the first write.
     pub portable: Option<PathBuf>,
+    /// The other place the window's folders could be (`Home::also`): no output goes into it.
+    pub also: Vec<PathBuf>,
     /// This PC's MachineGuid: whose entries of the journal are this PC's (`host::machine_guid`).
     pub machine: String,
     /// What is at a path now (`cli_guard::probe`), asked only of a path the path rule took.
@@ -1264,6 +1266,7 @@ impl Services {
             offset: core::local_offset_min,
             paths: home.paths,
             portable: home.portable,
+            also: home.also,
             machine: crate::host::machine_guid(),
             probe: Box::new(guard::probe),
             connected: Box::new(guard::session_servers),
@@ -1340,24 +1343,33 @@ pub struct Home {
     pub paths: crate::host::Paths,
     /// A portable copy's exe folder.
     pub portable: Option<PathBuf>,
+    /// The other place the window's folders could be (a portable copy's beside the exe for an
+    /// installed copy, the profile's for a portable one): never written into either.
+    pub also: Vec<PathBuf>,
 }
 
 /// The app's own folders, as the window has them: the profile's (named without Windows opening
 /// them, `host::paths_unverified`; judged by `on_this_pc` before anything opens them), or a portable
 /// copy's beside the exe (a `portable` file there, or a removable disk: told without the window's
 /// write test, which makes a file), or a dev home's in a dev-hooks build with VIBEPRINT_DEV_HOME
-/// set, as the window's `main` takes it.
+/// set, as the window's `main` takes it. The exe is its final path (a junction or a subst drive to
+/// its folder resolved), as the window's.
 pub fn folders() -> Home {
-    let exe = std::env::current_exe().unwrap_or_default();
+    let exe = crate::portable::final_path(&std::env::current_exe().unwrap_or_default());
+    let installed = crate::host::paths_unverified();
     #[allow(unused_mut)]
     let mut home = match exe.parent() {
-        Some(dir) if crate::portable::has_marker(dir) || crate::portable::on_removable(&exe) => Home { paths: crate::portable::paths(dir), portable: Some(dir.to_path_buf()) },
-        _ => Home { paths: crate::host::paths_unverified(), portable: None },
+        Some(dir) if crate::portable::has_marker(dir) || crate::portable::on_removable(&exe) => Home { paths: crate::portable::paths(dir), portable: Some(dir.to_path_buf()), also: vec![installed.config, installed.local_data] },
+        Some(dir) => {
+            let beside = crate::portable::paths(dir);
+            Home { paths: installed, portable: None, also: vec![beside.config, beside.local_data] }
+        }
+        None => Home { paths: installed, portable: None, also: Vec::new() },
     };
     // Live checks only: a dev home stands in for the profile's folders. Never in a shipped build.
     #[cfg(feature = "dev-hooks")]
     if let Some(h) = std::env::var_os("VIBEPRINT_DEV_HOME").map(PathBuf::from) {
-        home = Home { paths: crate::host::Paths { config: h.join("config"), local_data: h.join("local") }, portable: None };
+        home = Home { paths: crate::host::Paths { config: h.join("config"), local_data: h.join("local") }, portable: None, also: Vec::new() };
     }
     home
 }
@@ -1385,7 +1397,11 @@ pub fn execute(args: &[OsString], svc: &Services) -> (String, i32) {
     // reads `config`), so only that one off this PC makes a command refuse `profile_off_pc`, and
     // only a command whose answer is the journal or that must write there; `status --no-probe`
     // and `drivers` answer without it (`body`). Roaming AppData redirected alone changes nothing.
-    let (protected, off) = guard::protected_on_pc(&[svc.paths.config.clone(), svc.paths.local_data.clone()], svc.protect_system);
+    // The other place's folders (`also`) are protected too, and the same way off this PC, but they
+    // never make a command refuse.
+    let mut own = vec![svc.paths.config.clone(), svc.paths.local_data.clone()];
+    own.extend(svc.also.iter().cloned());
+    let (protected, off) = guard::protected_on_pc(&own, svc.protect_system);
     let world = core::World { places: svc, probe: &*svc.probe, write: &guard::write_output, protected, elevated: svc.elevated, cwd: svc.cwd.clone() };
     if let Some(refused) = core::off_pc_refusal(&APP, args, &world, &off) {
         return refused;

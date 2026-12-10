@@ -63,8 +63,9 @@ fn main() -> Result<(), slint::PlatformError> {
         vibeprint::launch::Start::Refused => std::process::exit(2),
     };
     // Portable (a `portable` file beside the exe, or a removable disk) is decided before any
-    // prefs are read.
-    let exe = std::env::current_exe().unwrap_or_default();
+    // prefs are read, from the exe's final path (a junction or a subst drive to its folder resolved,
+    // so the marker and the data folder are where the exe really is).
+    let exe = vibeprint::portable::final_path(&std::env::current_exe().unwrap_or_default());
     #[allow(unused_mut)]
     let mut mode = vibeprint::portable::detect(&exe);
     #[allow(unused_mut)]
