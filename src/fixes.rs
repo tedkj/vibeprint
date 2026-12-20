@@ -165,7 +165,9 @@ pub fn plan(kind: &FixKind, c: &Context) -> Words {
             if !c.sharing.is_empty() {
                 steps.push(format!("{} use{} this port too: {} move{} with it.", c.sharing.iter().map(|s| quote(s)).collect::<Vec<_>>().join(", "), if c.sharing.len() == 1 { "s" } else { "" }, if c.sharing.len() == 1 { "it" } else { "they" }, if c.sharing.len() == 1 { "s" } else { "" }));
             }
-            Words { title: format!("Point {name} at {ip}?"), steps, admin: true, button: "Point it there".into(), note: undo_note }
+            // Undo sets an address back, never a host name (the helper takes an IPv4 address only).
+            let note = if crate::helper::valid_ipv4(c.old_address).is_some() { undo_note } else { no_undo_words(c.old_address) };
+            Words { title: format!("Point {name} at {ip}?"), steps, admin: true, button: "Point it there".into(), note }
         }
         FixKind::SnmpOff => Words {
             title: format!("Turn off the SNMP check for {name}?"),
@@ -558,7 +560,8 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
             o => Err(o),
         },
         FixKind::PointAt { ip } => match helper(Job::PortAddress, Params { port: Some(cur_port.clone()), ipv4: Some(*ip), ..Params::default() }) {
-            Outcome::Done(_) => Ok(format!("The port {cur_port} now sends to {ip}. Undo is in the Journal.")),
+            Outcome::Done(_) if crate::helper::valid_ipv4(r.plan.old_address).is_some() => Ok(format!("The port {cur_port} now sends to {ip}. Undo is in the Journal.")),
+            Outcome::Done(_) => Ok(format!("The port {cur_port} now sends to {ip}. {}", no_undo_words(r.plan.old_address))),
             o => Err(o),
         },
         FixKind::SnmpOff => match helper(Job::PortSnmpOff, Params { port: Some(cur_port.clone()), ..Params::default() }) {
@@ -628,6 +631,12 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
     }
     let garbled = r.journal.is_some_and(|j| j.take_garbled());
     (words, r.journal.map(|j| j.load()), garbled, Some(after))
+}
+
+/// Point at on a port that had a host name (or no address VibePrint can set): it is journaled,
+/// but Undo cannot put the name back.
+fn no_undo_words(old: &str) -> String {
+    format!("It is written to the Journal, but Undo cannot put back {}: to go back, set it again in Windows' port settings.", if old.is_empty() { "the old address".to_string() } else { clean_max(old, 60) })
 }
 
 /// How the printer now prints, from what the helper did: the planned protocol and SNMP check on

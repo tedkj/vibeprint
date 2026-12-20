@@ -226,6 +226,12 @@ pub fn undo(e: &Entry, all: &[Entry], now: &Now) -> Result<Undo, String> {
             Ok(Undo::PortSet { printer: e.printer.clone(), port: old("port") })
         }
         "port-address" => {
+            // The helper sets an IPv4 address only: a port that pointed at a host name before
+            // cannot be set back from here, so Undo is not offered for it.
+            let was = old("address");
+            if crate::helper::valid_ipv4(&was).is_none() {
+                return Err(if was.is_empty() { "its old address is not in the journal".into() } else { format!("it pointed at {} before, and Undo can only set an address back: set that again in Windows' port settings", crate::text::clean_max(&was, 60)) });
+            }
             let (addr, _, _) = (now.tcp_of)(&new("port")).ok_or("the port is not there any more")?;
             if addr != new("address") {
                 return Err(format!("the port points at {addr} now, not {}", new("address")));
