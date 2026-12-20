@@ -485,9 +485,11 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
                     deleted += 1;
                 }
             }
-            let left = match &r.sys.read().queues.get(&n) {
-                Some(Ok(v)) => v.len(),
-                _ => jobs.len() - deleted,
+            // What is left, and how much of it is your own (a delete Windows refused).
+            let own = jobs.iter().filter(|j| j.mine).count();
+            let (left, left_mine) = match &r.sys.read().queues.get(&n) {
+                Some(Ok(v)) => (v.len(), v.iter().filter(|j| j.mine).count()),
+                _ => (jobs.len() - deleted, own - deleted),
             };
             entry.new = map(&[("deleted", deleted.to_string())]);
             if left == 0 {
@@ -496,15 +498,26 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
                 // A shared printer's queue lives on the PC that shares it: other users' jobs are
                 // cleared there, never by the helper here.
                 let server = clean_max(p.server.trim_start_matches('\\'), 60);
-                if deleted == 0 && jobs.iter().any(|j| j.mine) {
+                if deleted == 0 && own > 0 {
                     Err(Outcome::Failed("your own jobs could not be deleted".into()))
                 } else {
-                    Ok(format!(
-                        "{} of your own deleted from {shown}; {} of other users {} still there: they are cleared on the PC that shares it ({server}), where its queue lives.",
-                        deleted,
-                        crate::text::count(left, "job", "jobs"),
-                        if left == 1 { "is" } else { "are" }
-                    ))
+                    // Your own jobs still there are said as yours, never counted among the
+                    // other users'; a clear that left some of yours is not done.
+                    let left_other = left.saturating_sub(left_mine);
+                    let mut w = format!("{deleted} of your own deleted from {shown}");
+                    if left_mine > 0 {
+                        state_when_ok = "failed";
+                        w.push_str(&format!("; {left_mine} of your own {} still there", if left_mine == 1 { "is" } else { "are" }));
+                    }
+                    if left_other > 0 {
+                        w.push_str(&format!(
+                            "; {} of other users {} still there: they are cleared on the PC that shares it ({server}), where its queue lives",
+                            crate::text::count(left_other, "job", "jobs"),
+                            if left_other == 1 { "is" } else { "are" }
+                        ));
+                    }
+                    w.push('.');
+                    Ok(w)
                 }
             } else {
                 match helper(Job::QueueClear, Params { printer: pname(), ..Params::default() }) {
