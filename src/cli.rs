@@ -180,7 +180,7 @@ const SERVICES: &[&str] = &["ipp", "ipps", "lpr", "raw", "other"];
 const MATCHES: &[&str] = &["same", "not_it", "moved", "maybe", "none"];
 const JOURNAL_STATES: &[&str] = &["read", "missing", "damaged", "too_big", "unreadable", "refused", "no_folder"];
 /// How `status` found the journal (`read_journal`), or `not_read`: VibePrint's own folders are on
-/// another computer.
+/// another computer, or a portable copy's lead elsewhere through a link.
 const STATUS_JOURNAL_STATES: &[&str] = &["read", "missing", "damaged", "too_big", "unreadable", "refused", "not_read"];
 const HISTORY_FIXES: &[&str] = &[
     "port-to-tcp",
@@ -334,7 +334,7 @@ const STATUS: Cmd = Cmd {
         "device { state, why (when not asked: not_asked_values), asked_at, resolved (a host name's addresses), answers, identity, ping { sent, received, avg_ms }, ports [ { port, state } ], ",
         "ipp { outcome, state, reasons, model, supplies [ { name, level, level_state } ], ipp_status (refused: the IPP status code), http_status (http: the HTTP status), uuid (with --private) }, snmp { outcome, status, errors, descr, name, serial (with --private) }, mac, mac_key, maker, model }, ",
         "driver { state, name, class, version, date }, queue { state, jobs [ { id, position, mine, pages_printed, total_pages, size, submitted, status, stuck, document, owner, machine (the last three with --private) } ], jobs_total, more, stuck { job, why, minutes, exact, status } } } ], printers_total, more, ",
-        "probed { asked (asked and answered or silent), no_address (a host name that gave no address), not_asked (a special or broadcast address, or --no-probe), cut_off (not asked or not answered within the time) } (network printers), journal_state (how the window's journal of fixes was read for the verdicts; not_read when VibePrint's data folder is on another computer), took_ms, withheld."
+        "probed { asked (asked and answered or silent), no_address (a host name that gave no address), not_asked (a special or broadcast address, or --no-probe), cut_off (not asked or not answered within the time) } (network printers), journal_state (how the window's journal of fixes was read for the verdicts; not_read when VibePrint's data folder is on another computer or behind a link), took_ms, withheld."
     ),
     values: &[
         ("state", VERDICT_STATES),
@@ -1325,15 +1325,28 @@ impl Services {
     /// Right before the first write into a portable copy's folders: `VibePrint-data` made, the one
     /// folder above the data folders that the shared library does not make. A failure to make it
     /// is left to the write that follows, which refuses in its own words (a write-protected
-    /// stick). A link at that name is refused here: the library would go through it.
+    /// stick). A link at that name, or at `config` or `local` in it, is refused here
+    /// (`data_link_refusal`): the library would go through the first, and the window's own files
+    /// are behind the others.
     fn make_data_root(&self) -> Result<(), Failure> {
         if let Some(dir) = &self.portable {
             let _ = crate::portable::make_data_root(dir);
-            if crate::portable::data_root_is_link(dir) {
-                return Err(Failure::refused("VibePrint-data beside the exe leads elsewhere through a link, which the command line never follows, so nothing was done.", "link"));
-            }
         }
-        Ok(())
+        self.data_link_refusal()
+    }
+
+    /// A portable copy's `VibePrint-data`, or `config` or `local` in it, that is a link: the
+    /// refusal, naming that folder, of every command that reads or writes there (`body`), before
+    /// anything there is opened. An installed copy's folders are never asked about.
+    fn data_link_refusal(&self) -> Result<(), Failure> {
+        match self.portable.as_deref().and_then(crate::portable::data_link) {
+            Some(link) => {
+                let name = link.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let which = if name.eq_ignore_ascii_case(crate::portable::DATA) { "VibePrint-data beside the exe".to_string() } else { format!("The {name} folder in VibePrint-data") };
+                Err(Failure::refused(format!("{which} leads elsewhere through a link, which the command line never follows, so nothing was done."), "link").with_path(&link))
+            }
+            None => Ok(()),
+        }
     }
 }
 
@@ -1604,6 +1617,15 @@ fn parse_address(s: &str) -> Option<IpAddr> {
 /// `profile_off_pc` with nothing opened, sent or changed.
 fn body(l: Line, call: &Call, svc: &Services, data_off: bool) -> Outcome<J> {
     let _ = call;
+    // Every command but these three reads or writes the data folder: a portable copy's behind a
+    // link is refused before anything there is opened (status skips its journal and refuses a
+    // probe in `take_floor`), after a profile off this PC, which says more.
+    if !data_off
+        && !matches!(l, Line::Core | Line::Status(_) | Line::Drivers { .. })
+        && let Err(f) = svc.data_link_refusal()
+    {
+        return Outcome::fail(f);
+    }
     match l {
         // core answers help and version itself.
         Line::Core => Outcome { result: None, error: None },
@@ -2741,7 +2763,9 @@ fn status_cmd(a: &StatusArgs, svc: &Services, data_off: bool) -> Outcome<J> {
         Ok(p) => p,
         Err(f) => return Outcome::fail(f),
     };
-    let (journal_state, journal) = if data_off { ("not_read", Vec::new()) } else { read_journal(svc) };
+    // A portable copy's data folder behind a link is not read either (`data_link_refusal`).
+    let linked = !data_off && svc.data_link_refusal().is_err();
+    let (journal_state, journal) = if data_off || linked { ("not_read", Vec::new()) } else { read_journal(svc) };
     let now_s = svc.now() / 1000;
     let selected = |n: &[u16]| picked.as_ref().is_none_or(|s| s.contains(n));
     // A stuck job, judged from this one read as the window's first read judges it.
@@ -2847,6 +2871,9 @@ fn status_cmd(a: &StatusArgs, svc: &Services, data_off: bool) -> Outcome<J> {
     }));
     if data_off {
         s.push_str(" VibePrint's data folder is on another computer, so the window's journal of fixes was not read.");
+    }
+    if linked {
+        s.push_str(" VibePrint's data folder leads elsewhere through a link, so the window's journal of fixes was not read.");
     }
     let (kept, total, more) = core::cap_list(shown, a.limit);
     let result = J::result(
