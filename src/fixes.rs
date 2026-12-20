@@ -514,6 +514,17 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
                         state_when_ok = clear_state(&res);
                         Ok(clear_words(&shown, &res))
                     }
+                    // Your own jobs are gone already: the words and the journal say so, and
+                    // what became of the rest.
+                    o if deleted > 0 => {
+                        let (state, w) = outcome_words(kind, &o);
+                        state_when_ok = if state == "unknown" { "unknown" } else { "failed" };
+                        let rest = match w.strip_prefix("Not done: ") {
+                            Some(why) => format!("The rest of the queue is still there: {why}"),
+                            None => w,
+                        };
+                        Ok(format!("{deleted} of your own deleted from {shown}. {rest}"))
+                    }
                     o => Err(o),
                 }
             }
