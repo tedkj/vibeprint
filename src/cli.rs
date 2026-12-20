@@ -3448,8 +3448,10 @@ fn settle_interrupted(svc: &Services, snap: &Snapshot) -> Vec<u64> {
 /// printer is no longer set to use offline, failed when it still is; jobs-delete failed when every
 /// planned job is still in the queue, else unknown (a job gone may have printed), its
 /// planned count taken out of `new` so the window's History never says it deleted them; a test
-/// page done when the page is in the queue; a spooler restart done when the spooler runs; any
-/// other administrator fix unknown (whether its step went through cannot be told from one read);
+/// page done when the page is in the queue; a spooler restart done when the spooler runs; a port
+/// fix or added printer done when Windows shows exactly what it set (`admin_fix_stands`), so its
+/// Undo is not lost; any other administrator fix unknown (whether its step went through cannot
+/// be told from one read);
 /// anything Windows cannot tell now unknown. An entry with no owner (one the window wrote, or an
 /// older build) is settled unknown with neutral words: the window itself would not say more.
 fn settle_one(e: &Entry, snap: &Snapshot, me: &Me) -> Entry {
@@ -3469,6 +3471,7 @@ fn settle_one(e: &Entry, snap: &Snapshot, me: &Me) -> Entry {
         new.insert("count".into(), if gone == 0 { "0".into() } else { format!("up to {gone}") });
         new.insert("planned".into(), planned.len().to_string());
     }
+    let stands = admin_fix_stands(e, snap, printer);
     let (state, words) = match e.fix.as_str() {
         _ if e.owner.is_none() => ("unknown", "it is not known whether this finished.".to_string()),
         "printer-online" => match printer {
@@ -3494,9 +3497,38 @@ fn settle_one(e: &Entry, snap: &Snapshot, me: &Me) -> Entry {
             _ => ("unknown", "whether the page reached the spooler is not known.".to_string()),
         },
         "spooler-restart" if snap.spooler.running() => ("done", "the Print Spooler is running.".to_string()),
+        _ if stands.is_some() => {
+            // The port it made, as its outcome would have recorded it (Undo works from it).
+            if let Some(Some(p)) = stands {
+                new.insert("port".into(), p);
+            }
+            ("done", "Windows has what it set.".to_string())
+        }
         _ => ("unknown", "whether its step went through is not known; look at the printer again.".to_string()),
     };
     Entry { state: state.into(), note: crate::text::clean_max(&format!("Settled after the command that made it was stopped: {words}"), 300), new, owner: None, ..e.clone() }
+}
+
+/// An interrupted port fix or added printer whose result Windows shows now exactly as the fix set
+/// it (so it was done, and Undo may work from it): `Some(port)`, with the port to record where the
+/// outcome would have recorded the port the step made, else `None`. An undo is never judged here
+/// (the entry it undid would have to be marked too).
+fn admin_fix_stands(e: &Entry, snap: &Snapshot, printer: Option<&Printer>) -> Option<Option<String>> {
+    if e.undoes.is_some() || !spooler_up(snap) {
+        return None;
+    }
+    let new = |k: &str| e.new.get(k).map(String::as_str).unwrap_or("");
+    let tcp = |port: &str| snap.ports.iter().find(|p| !port.is_empty() && p.name.eq_ignore_ascii_case(port)).and_then(|p| p.tcp.as_ref());
+    let at_new = |port: &str| !new("address").is_empty() && tcp(port).is_some_and(|t| t.target() == new("address"));
+    match e.fix.as_str() {
+        // The printer moved off its old port to a TCP/IP port at the address set.
+        "port-to-tcp" => printer.map(|p| p.first_port()).filter(|p| !p.eq_ignore_ascii_case(e.old.get("port").map_or("", String::as_str)) && at_new(p)).map(|p| Some(p.to_string())),
+        "port-address" => at_new(new("port")).then_some(None),
+        "port-snmp-off" => tcp(new("port")).is_some_and(|t| !t.snmp).then_some(None),
+        // The printer of that name (the plan refused one already there) on a port at the address.
+        "printer-add" => printer.map(|p| p.first_port()).filter(|p| at_new(p)).map(|p| Some(p.to_string())),
+        _ => None,
+    }
 }
 
 /// Where the window's own run (`fixes::run`) writes its journal entries when the command line runs
