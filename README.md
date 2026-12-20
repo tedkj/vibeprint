@@ -31,7 +31,8 @@ Print policies or fix a shared printer on the PC that shares it.
   from) in `%LOCALAPPDATA%\com.tedkj.vibeprint`. The journal keeps each PC's fixes apart by the
   PC's machine ID, which stays in that file and is never sent anywhere. Run from a USB stick (or with a file named
   `portable` next to the exe) it keeps them in `VibePrint-data` beside the exe instead, so it fits
-  a field kit.
+  a field kit. A copy on the drive that holds Windows or your AppData folder is never taken for a
+  stick: only a file named portable makes it portable.
 
 ## What it connects to
 
