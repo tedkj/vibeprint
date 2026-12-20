@@ -1247,6 +1247,9 @@ impl App {
         if jobs > 0 && (local || mine > 0) {
             v.push((FixKind::ClearQueue, if local { "Clear queue…".into() } else { "Clear my jobs…".into() }, false));
         }
+        // Virtual printers (PDF, XPS, OneNote, Fax) get it too, on purpose: someone clicked it and
+        // can answer their Save As prompt or wizard. VibePrint-cli's test-page refuses them, as
+        // nobody may be there to answer.
         if local && e.kind != Kind::Cloud {
             v.push((FixKind::TestPage, "Print test page".into(), false));
         }
