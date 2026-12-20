@@ -425,6 +425,13 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
         // While pending: this window, so no other VibePrint program settles it meanwhile.
         owner: journal::Owner::me(),
     };
+    // The device the plan heard there is in the pending entry already, so an entry settled after
+    // its command was stopped keeps the identity its outcome would have recorded.
+    if matches!(kind, FixKind::SwitchToTcp { .. } | FixKind::PointAt { .. } | FixKind::AddByIp { .. }) {
+        for (k, v) in r.plan.device {
+            entry.new.entry(k.clone()).or_insert_with(|| clean_max(v, 120));
+        }
+    }
     // An outcome (no owner kept once it is no longer pending): written when it can be.
     let write = |mut e: Entry| {
         if e.state != "pending" {
@@ -601,11 +608,6 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
     let words = match outcome {
         Ok(w) => {
             entry.state = state_when_ok.into();
-            if matches!(kind, FixKind::SwitchToTcp { .. } | FixKind::PointAt { .. } | FixKind::AddByIp { .. }) {
-                for (k, v) in r.plan.device {
-                    entry.new.entry(k.clone()).or_insert_with(|| clean_max(v, 120));
-                }
-            }
             let w = if w.is_empty() { now_true(kind, name_units.as_deref(), &after) } else { w };
             entry.note = clean_max(&w, 300);
             match state_when_ok {

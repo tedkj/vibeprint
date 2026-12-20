@@ -22,6 +22,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// The most entries kept per PC (the oldest go).
 pub const KEEP: usize = 500;
 
+/// How the note of an entry settled by VibePrint-cli after its command was stopped begins (the
+/// outcome was never written, so the entry has only what its pending form had).
+pub const SETTLED_NOTE: &str = "Settled after the command that made it was stopped: ";
+
 /// One fix.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

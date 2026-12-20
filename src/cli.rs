@@ -3533,7 +3533,7 @@ fn settle_one(e: &Entry, snap: &Snapshot, me: &Me) -> Entry {
         }
         _ => ("unknown", "whether its step went through is not known; look at the printer again.".to_string()),
     };
-    Entry { state: state.into(), note: crate::text::clean_max(&format!("Settled after the command that made it was stopped: {words}"), 300), new, owner: None, ..e.clone() }
+    Entry { state: state.into(), note: crate::text::clean_max(&format!("{}{words}", crate::journal::SETTLED_NOTE), 300), new, owner: None, ..e.clone() }
 }
 
 /// An interrupted port fix or added printer whose result Windows shows now exactly as the fix set

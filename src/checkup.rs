@@ -262,10 +262,13 @@ pub fn known_of(journal: &[Entry], p: &Printer, port: Option<&Port>, address: &A
     let name = p.name_string();
     // The newest setup that still stands: an undo records no device, and the entry it undid
     // is "undone" (after Undo of a Point at, the identity the Switch
-    // recorded is what Windows knows again).
+    // recorded is what Windows knows again). One settled done from a pending entry that carried no
+    // device (0.2.5 wrote none there) is passed over, as when it was settled unknown: the identity
+    // recorded before still counts.
+    let no_device = |j: &Entry| j.note.starts_with(crate::journal::SETTLED_NOTE) && !["mac", "uuid", "serial", "model"].iter().any(|k| j.new.get(*k).is_some_and(|v| !v.is_empty()));
     let setup = journal
         .iter()
-        .filter(|j| j.state == "done" && j.undoes.is_none() && matches!(j.fix.as_str(), "port-to-tcp" | "port-address" | "printer-add") && j.printer == name && j.new.get("port").is_some_and(|x| x.eq_ignore_ascii_case(p.first_port())))
+        .filter(|j| j.state == "done" && j.undoes.is_none() && matches!(j.fix.as_str(), "port-to-tcp" | "port-address" | "printer-add") && j.printer == name && j.new.get("port").is_some_and(|x| x.eq_ignore_ascii_case(p.first_port())) && !no_device(j))
         .max_by_key(|j| j.id);
     let rec = |k: &str| setup.and_then(|j| j.new.get(k)).filter(|v| !v.is_empty()).cloned();
     let wsd = port.and_then(|x| x.wsd.as_ref());
