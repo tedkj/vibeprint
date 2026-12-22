@@ -235,10 +235,10 @@ pub fn data_root_is_link(dir: &Path) -> bool {
 }
 
 /// The link `data_root_is_link` found: `<dir>\VibePrint-data` itself, or `config` or `local`
-/// right under it. None when all three are folders or missing.
+/// right under it. None when all three are folders or missing. A folder with a reparse tag that
+/// leads nowhere else (OneDrive marks its folders so) is a plain folder: `is_symlink` is true only
+/// for the tags that are a name for another place.
 pub fn data_link(dir: &Path) -> Option<PathBuf> {
-    use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
     let data = dir.join(DATA);
-    [data.clone(), data.join("config"), data.join("local")].into_iter().find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0))
+    [data.clone(), data.join("config"), data.join("local")].into_iter().find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()))
 }
