@@ -6,7 +6,8 @@
 //! 3. The device answers (IPP, SNMP, 9100 or 515): when Windows thinks it is offline, why (by the
 //!    port's kind); when the device reports a fault, the fault. A device that answers and is fine
 //!    lets a stuck job (rule 5) speak first, then says its own state (a
-//!    stuck job is worth more than "Ready").
+//!    stuck job is worth more than "Ready"), and a queue paused in Windows is said before that
+//!    state too: nothing prints, however ready the device is.
 //! 4. The device answers nothing: off, asleep, or a new address.
 //! 5. A stuck job.
 //! 6. Windows' own state.
@@ -262,6 +263,12 @@ fn windows_line(p: &Printer) -> Line {
     Line::new(if state == OK && words == "Ready" { "Ready".to_string() } else { format!("{words} (as Windows sees it)") }, state, None).coded("windows_state")
 }
 
+/// A queue paused in Windows while the device answers and reports no fault: rule 6's state, and
+/// what it means.
+fn paused_line() -> Line {
+    Line::new("Paused in Windows: its jobs wait until it is resumed.", WARN, None).coded("windows_state")
+}
+
 /// The real status of one printer.
 pub fn real_status(f: &Facts) -> Line {
     // 1. The spooler.
@@ -307,6 +314,9 @@ pub fn real_status(f: &Facts) -> Line {
                 if let Some(s) = f.stuck {
                     return Line::new(s.line(f.now), BROKEN, Some(Fix::ClearQueue)).coded("stuck_job");
                 }
+                if p.paused() && !fault {
+                    return paused_line();
+                }
                 let state = if fault { BROKEN } else if words == "Ready" || words == "Printing" || words.starts_with("Answers") { QUIET } else { WARN };
                 return Line::new(format!("{words} (not confirmed as this printer)"), state, None).coded("unconfirmed");
             }
@@ -319,6 +329,9 @@ pub fn real_status(f: &Facts) -> Line {
             }
             if let Some(s) = f.stuck {
                 return Line::new(s.line(f.now), BROKEN, Some(Fix::ClearQueue)).coded("stuck_job");
+            }
+            if p.paused() {
+                return paused_line();
             }
             // Ready, printing, or answering without saying more: fine; a warning (toner low) says so.
             let state = if words == "Ready" || words == "Printing" || words.starts_with("Answers") { OK } else { WARN };
