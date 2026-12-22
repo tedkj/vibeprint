@@ -330,7 +330,7 @@ impl Spool for RealSpool {
     }
 
     fn drivers(&self) -> Vec<String> {
-        crate::drivers::sys::installed()
+        crate::drivers::sys::installed().unwrap_or_default()
     }
 
     fn add_port(&self, c: &PortConfig) -> Result<(), u32> {

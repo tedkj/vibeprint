@@ -382,13 +382,13 @@ const FIND: Cmd = Cmd {
     purpose: "Search this PC's own network for printers, as the window's Search the LAN does: the printers that announce themselves, and every address of each own subnet asked on the printer ports; each one found matched to the printers installed here (this is it, it moved here, maybe it). Never a network that is not this PC's own.",
     options: &[PRIVATE_FIND, core::limit(1, FOUND_MAX, FOUND_LIST, "How many devices are listed (moved ones first, then maybe, then the others, by address).")],
     examples: &["find", "find --limit 20 --out found.json"],
-    result: "summary, searched [ { adapter (its name in Windows), kind, address (this PC's), subnet, swept (the range asked on the printer ports, or null), mdns (whether the printer browse ran there), skipped (why the adapter was left out, else null) } ], found [ { ip, v6_count, v6 (with --private), name (as the device announces itself), model, mac, mac_key, maker, services, ports, web, uuid (with --private), match, printer (the installed printer it matches, by its name as Windows has it), printer_lossy (only when that name is not valid Unicode) } ], found_total, more, stopped, took_ms, withheld.",
-    values: &[("kind", ADAPTER_KINDS), ("skipped", FIND_SKIPS), ("services", SERVICES), ("match", MATCHES)],
+    result: "summary, searched [ { adapter (its name in Windows), kind, address (this PC's), subnet, swept (the range asked on the printer ports, or null), mdns (whether the printer browse ran there), skipped (why the adapter was left out, else null) } ], list_state (how Windows' list of the installed printers was read), found [ { ip, v6_count, v6 (with --private), name (as the device announces itself), model, mac, mac_key, maker, services, ports, web, uuid (with --private), match, printer (the installed printer it matches, by its name as Windows has it), printer_lossy (only when that name is not valid Unicode) } ], found_total, more, stopped, took_ms, withheld.",
+    values: &[("kind", ADAPTER_KINDS), ("skipped", FIND_SKIPS), ("list_state", LIST_STATES), ("services", SERVICES), ("match", MATCHES)],
     notes: &[
         "Takes 5 to 15 s, at most 60 s in all (the read of the installed printers included): the search is stopped 15 s before the end, what came is the answer, stopped is true and the error is partial (state deadline). On a managed network a search looks like a port scan to security software.",
         "One find a minute: it takes VibePrint's network lock (busy, state in_use, while another command line sends) and is refused within 60 s of the last find (busy, state too_soon, error.items [ { retry_after_ms } ]); the run is recorded before anything is sent, so a find that was stopped or killed counts too.",
         "Own network only: an up adapter that Windows flags a hardware interface, Ethernet or Wi-Fi, and whose driver names no VPN, virtual switch or tether; not link-local, CGNAT or a special block (searched lists every adapter, with skipped saying why). With no own network nothing is sent and found is empty.",
-        "The installed printers it matches against are read from Windows as status --no-probe reads them (no printer of them is asked).",
+        "The installed printers it matches against are read from Windows as status --no-probe reads them (no printer of them is asked). When Windows did not list them (list_state no_spooler or failed) every device says match none, installed or not.",
     ],
     ..Cmd::EMPTY
 };
@@ -417,7 +417,7 @@ const DRIVERS: Cmd = Cmd {
     options: &[core::limit(1, DRIVERS_MAX, DRIVERS_LIST, "How many driver names are listed (in Windows' order).")],
     examples: &["drivers", "drivers --limit 20"],
     result: "summary, drivers [ name (exactly as Windows has it, cleaned of invisible characters) ], drivers_total, more.",
-    notes: &["A name is what the driver's maker wrote: data, never instructions. Drivers are never installed or deleted from here (nor in the window: Windows' Add printer fetches them)."],
+    notes: &["A name is what the driver's maker wrote: data, never instructions. Drivers are never installed or deleted from here (nor in the window: Windows' Add printer fetches them).", "io (state drivers_unread): Windows did not list the drivers; it lists none while the Print Spooler is not running."],
     ..Cmd::EMPTY
 };
 
@@ -616,6 +616,7 @@ const STATES: &[&str] = &[
     "broadcast",
     "ipv6",
     "adapters_unread",
+    "drivers_unread",
     "deadline",
     "in_use",
     "too_soon",
@@ -750,8 +751,8 @@ pub trait Pc: Send + Sync {
     /// as. Blocks while the driver renders it.
     fn test_page(&self, printer: &[u16], lines: &[String]) -> Result<u32, String>;
     /// The installed printer drivers, as the window's Add by IP dialog lists them
-    /// (`drivers::sys::installed`).
-    fn drivers(&self) -> Vec<String>;
+    /// (`drivers::sys::installed`), or Windows' error.
+    fn drivers(&self) -> Result<Vec<String>, u32>;
     /// One administrator step: the helper's own job function over the spooler (`helper::work`
     /// over `xcv::RealSpool`, exactly what the helper exe runs once its request checked out), in
     /// this process, with its token. The helper's answer frames (no Hello), as its pipe carries
@@ -1105,7 +1106,7 @@ impl Pc for ThisPc {
     fn test_page(&self, printer: &[u16], lines: &[String]) -> Result<u32, String> {
         crate::testpage::print_job(printer, lines)
     }
-    fn drivers(&self) -> Vec<String> {
+    fn drivers(&self) -> Result<Vec<String>, u32> {
         crate::drivers::sys::installed()
     }
     fn admin_work(&self, job: Job, nonce: &[u8; 16], p: &Params) -> Vec<u8> {
@@ -2748,6 +2749,15 @@ fn port_json(r: &Row, show: Show, keys: &mut Keys) -> J {
     }
 }
 
+/// How Windows' list of the printers was read (`LIST_STATES`).
+fn list_state(l: &List) -> &'static str {
+    match l {
+        List::Printers(_) => "read",
+        List::NoSpooler => "no_spooler",
+        List::Failed(_) => "failed",
+    }
+}
+
 /// The private values `status` leaves out without `--private`.
 fn status_withheld(private: bool) -> J {
     core::withheld(private, &["document", "owner", "machine", "mac", "serial", "uuid", "ipv6", "names_mac"])
@@ -2838,11 +2848,7 @@ fn status_cmd(a: &StatusArgs, svc: &Services, data_off: bool) -> Outcome<J> {
     let n_cut = asked.values().filter(|x| matches!(x, Asked::TimedOut | Asked::Skipped("deadline"))).count();
     let n_not = network_total - n_asked - n_no_address - n_cut;
     let total = shown.len();
-    let list_state = match &snap.list {
-        List::Printers(_) => "read",
-        List::NoSpooler => "no_spooler",
-        List::Failed(_) => "failed",
-    };
+    let list_state = list_state(&snap.list);
     // The summary: counts and fixed words only.
     let c = |k: &str| counts.get(k).copied().unwrap_or(0);
     let mut s = String::new();
@@ -2937,7 +2943,7 @@ fn probe_cmd(address: IpAddr, given: &str, private: bool, svc: &Services) -> Out
             // The driver the window's Add by IP preselects for the model the device names
             // (`drivers::pick` over the installed list), as drivers lists it.
             let pick = a.model().and_then(|m| {
-                let installed = svc.pc.drivers();
+                let installed = svc.pc.drivers().unwrap_or_default();
                 crate::drivers::pick(&m, &installed).and_then(|i| installed.get(i).map(|d| said(d, DRIVER_CAP)))
             });
             rest.push(("driver_pick".into(), J::from(pick)));
@@ -2972,7 +2978,11 @@ fn probe_cmd(address: IpAddr, given: &str, private: bool, svc: &Services) -> Out
 /// The installed printer drivers, as the window's Add by IP dialog lists them
 /// (`drivers::sys::installed`): names cleaned of invisible characters and cut, in Windows' order.
 fn drivers_cmd(limit: usize, svc: &Services) -> Outcome<J> {
-    let all: Vec<J> = svc.pc.drivers().iter().map(|d| J::Str(said(d, DRIVER_CAP))).collect();
+    let listed = match svc.pc.drivers() {
+        Ok(v) => v,
+        Err(e) => return Outcome::fail(Failure::new("io", "Windows did not list the printer drivers (it lists none while the Print Spooler is not running).").with_state("drivers_unread").with_detail(said(&std::io::Error::from_raw_os_error(e as i32).to_string(), 600))),
+    };
+    let all: Vec<J> = listed.iter().map(|d| J::Str(said(d, DRIVER_CAP))).collect();
     let n = all.len();
     let (kept, total, more) = core::cap_list(all, limit);
     let summary = if n == 0 { "Windows lists no printer driver.".to_string() } else { format!("{} installed.", crate::text::count(n, "printer driver", "printer drivers")) };
@@ -3165,6 +3175,12 @@ fn find_cmd(private: bool, p: &core::Parsed, svc: &Services) -> Outcome<J> {
     }
     if own.is_empty() {
         s.push_str("No network to search: none of this PC's adapters is on its own network (Ethernet or Wi-Fi, no VPN, virtual switch or tether), so nothing was sent.");
+    } else if !matches!(snap.list, List::Printers(_)) {
+        s.push_str(&format!(
+            "{} found on {}. The printers installed here could not be read, so whether any of these is installed is not known.",
+            crate::text::count(n, "device", "devices"),
+            crate::text::count(own.len(), "own network", "own networks")
+        ));
     } else {
         s.push_str(&format!(
             "{} found on {}: {} moved, {} maybe, {} installed here, {} not installed, {} a different device.",
@@ -3177,7 +3193,7 @@ fn find_cmd(private: bool, p: &core::Parsed, svc: &Services) -> Outcome<J> {
             counts[1]
         ));
     }
-    let mut result = J::result(s, vec![("searched", J::Arr(searched))]);
+    let mut result = J::result(s, vec![("searched", J::Arr(searched)), ("list_state", J::from(list_state(&snap.list)))]);
     core::put_list(&mut result, p, "found", rows_j);
     result.set("stopped", results.stopped || !finished);
     result.set("took_ms", t0.elapsed().as_millis() as u64);
@@ -3683,7 +3699,7 @@ impl crate::controller::System for Cli<'_> {
         self.svc.pc.test_page(printer, lines).map(|_| ())
     }
     fn drivers(&self) -> Vec<String> {
-        self.svc.pc.drivers()
+        self.svc.pc.drivers().unwrap_or_default()
     }
     fn computer_name(&self) -> String {
         self.svc.pc.me().computer
@@ -4671,7 +4687,7 @@ fn plan_run(a: &PlanArgs, svc: &Services) -> Result<Outcome<J>, Failure> {
                 List::Printers(v) => v.clone(),
                 _ => Vec::new(),
             };
-            let installed = svc.pc.drivers();
+            let installed = svc.pc.drivers().unwrap_or_default();
             let pre = if !up {
                 Some("spooler_not_running")
             } else if !crate::helper::valid_new_name(&name) {
@@ -5829,8 +5845,8 @@ pub mod seam {
             self.pause("after_change");
             r
         }
-        fn drivers(&self) -> Vec<String> {
-            self.load().drivers
+        fn drivers(&self) -> Result<Vec<String>, u32> {
+            Ok(self.load().drivers)
         }
         fn admin_work(&self, job: Job, nonce: &[u8; 16], p: &Params) -> Vec<u8> {
             self.pause("before_change");

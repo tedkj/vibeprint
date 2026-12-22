@@ -201,24 +201,32 @@ pub mod sys {
         Ok(unsafe { Driver { name: wstr(d.pName), version: version_text(d.dwlDriverVersion), date: filetime_unix(ft), provider: wstr(d.pszProvider), maker: wstr(d.pszMfgName) } })
     }
 
-    /// The installed drivers' names (this PC's environment), each once, sorted.
-    pub fn installed() -> Vec<String> {
+    /// The installed drivers' names (this PC's environment), each once, sorted; or Windows' error
+    /// (a stopped Print Spooler lists none, which is not "no driver installed").
+    pub fn installed() -> Result<Vec<String>, u32> {
         let mut need = 0u32;
         let mut count = 0u32;
         // SAFETY: a size query, then a buffer of that size.
-        unsafe { EnumPrinterDriversW(std::ptr::null(), std::ptr::null(), 1, std::ptr::null_mut(), 0, &mut need, &mut count) };
+        if unsafe { EnumPrinterDriversW(std::ptr::null(), std::ptr::null(), 1, std::ptr::null_mut(), 0, &mut need, &mut count) } == 0 {
+            // SAFETY: the calling thread's own last error.
+            let e = unsafe { GetLastError() };
+            if e != ERROR_INSUFFICIENT_BUFFER {
+                return Err(e);
+            }
+        }
         if need == 0 {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let mut buf = vec![0u64; (need as usize).div_ceil(8)];
         if unsafe { EnumPrinterDriversW(std::ptr::null(), std::ptr::null(), 1, buf.as_mut_ptr().cast(), (buf.len() * 8) as u32, &mut need, &mut count) } == 0 {
-            return Vec::new();
+            // SAFETY: the calling thread's own last error.
+            return Err(unsafe { GetLastError() });
         }
         // SAFETY: `count` DRIVER_INFO_1W records.
         let rows = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const DRIVER_INFO_1W, count as usize) };
         let mut v: Vec<String> = rows.iter().map(|r| unsafe { wstr(r.pName) }).filter(|n| !n.is_empty()).collect();
         v.sort_by_key(|n| (n.to_lowercase(), n.clone()));
         v.dedup();
-        v
+        Ok(v)
     }
 }

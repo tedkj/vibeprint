@@ -86,7 +86,7 @@ impl System for Real {
     }
 
     fn drivers(&self) -> Vec<String> {
-        crate::drivers::sys::installed()
+        crate::drivers::sys::installed().unwrap_or_default()
     }
 
     fn computer_name(&self) -> String {
