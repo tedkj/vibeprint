@@ -367,6 +367,7 @@ const STATUS: Cmd = Cmd {
         "A printer whose name is not valid Unicode is listed with lossy true beside its name; it is picked only by its exact name (the same UTF-16 units, which a shell may not pass on): leave the names out to see it.",
         "A connection to another PC's printer (\\\\server\\printer) is read as the window reads it: Windows asks the PC sharing it for its state and its queue (that PC gets 3 s for all queues together; one that does not answer says server_silent or failed); its driver and its device are not asked (not_asked, server_connection). Every network printer is asked at the address its port names, on this PC's subnet or another one, through a VPN or IPv6 as well, as the window asks it; only an unspecified, multicast or broadcast address (special_address, broadcast, special_range) is never asked.",
         "A device that answers is held to what Windows knows of it (identity: the WSD record's uuid and hardware address, the identity VibePrint recorded when it set the printer up, the model): other means a different device answers at the printer's address. A stuck job is judged from one read, as the window's first read judges it (exact false: at least that long).",
+        "When Windows did not list the printers (list_state no_spooler or failed), printers is empty, a name given is not looked up, and spooler says what is wrong.",
         "Refused: no_such_printer (not_found: Windows lists no printer of that name), ambiguous (two printers whose names differ only in case match it: error.items lists them). A layer Windows would only show an administrator says needs_admin, and the command still answers (exit 0).",
     ],
     ..Cmd::EMPTY
@@ -2759,9 +2760,15 @@ fn status_withheld(private: bool) -> J {
 fn status_cmd(a: &StatusArgs, svc: &Services, data_off: bool) -> Outcome<J> {
     let t0 = Instant::now();
     let snap = svc.pc.read();
-    let picked = match pick_printers(&snap, &a.names) {
-        Ok(p) => p,
-        Err(f) => return Outcome::fail(f),
+    // A name is looked up only in a list that was read: a stopped or hung spooler lists nothing,
+    // and what is wrong then is the spooler (said below), not the name.
+    let picked = if matches!(snap.list, List::Printers(_)) {
+        match pick_printers(&snap, &a.names) {
+            Ok(p) => p,
+            Err(f) => return Outcome::fail(f),
+        }
+    } else {
+        None
     };
     // A portable copy's data folder behind a link is not read either (`data_link_refusal`).
     let linked = !data_off && svc.data_link_refusal().is_err();
