@@ -4573,7 +4573,13 @@ fn plan_run(a: &PlanArgs, svc: &Services) -> Result<Outcome<J>, Failure> {
                 if mine.is_empty() {
                     why = Some("nothing_to_do");
                 }
-                let w = (!mine.is_empty()).then(|| window_words(&FixKind::ClearQueue, &snap, Some(pr), &mine));
+                // Your own jobs' step only: the purge the window goes on to for a job that will not
+                // go is clear-queue's, never done here.
+                let w = (!mine.is_empty()).then(|| {
+                    let mut w = window_words(&FixKind::ClearQueue, &snap, Some(pr), &mine);
+                    w.steps.truncate(1);
+                    w
+                });
                 judged = Some(j);
                 w
             }

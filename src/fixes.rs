@@ -124,8 +124,10 @@ pub fn plan(kind: &FixKind, c: &Context) -> Words {
                     "For the {} of other users, or any that will not go: the spooler's own purge (one administrator prompt).",
                     if others > 0 { crate::text::count(others, "job", "jobs") } else { "jobs".into() }
                 ));
-                steps.push("If jobs are still there after 10 s: stop the Print Spooler, delete only this printer's spool files, start it again. Shadow files of a layout VibePrint does not know are left and listed.".into());
+            } else {
+                steps.push("For any that will not go: the spooler's own purge (one administrator prompt).".into());
             }
+            steps.push("If jobs are still there after 10 s: stop the Print Spooler, delete only this printer's spool files, start it again. Shadow files of a layout VibePrint does not know are left and listed.".into());
             Words { title: format!("Clear the queue of {name}?"), steps, admin: others > 0 || mine == 0, button: "Clear queue".into(), note: "Deleted jobs are gone: they have to be printed again.".into() }
         }
         FixKind::RestartSpooler => {
@@ -492,25 +494,40 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
         FixKind::ClearQueue => {
             let n = name_units.clone().unwrap();
             let jobs: Vec<QJob> = fresh.queues.get(&n).and_then(|q| q.as_ref().ok()).cloned().unwrap_or_default();
-            let mut deleted = 0;
+            let mut accepted: Vec<u32> = Vec::new();
             for j in jobs.iter().filter(|j| j.mine) {
                 if r.sys.delete_job(&n, j.id).is_ok() {
-                    deleted += 1;
+                    accepted.push(j.id);
                 }
             }
+            let deleted = accepted.len();
             // What is left, and how much of it is your own (a delete Windows refused).
             let own = jobs.iter().filter(|j| j.mine).count();
             let after = r.sys.read();
             let read = after.queues.get(&n).and_then(|q| q.as_ref().ok());
+            let shared = printer.as_ref().is_some_and(|p| p.connection);
+            // A job Windows took the delete of stays listed as Deleting while the port still has
+            // it: it is going, not left. On a printer of this PC one that was Deleting before this
+            // clear is left all the same: it is stuck there, and only the helper's purge gets it out.
+            let deleting = |j: &QJob| j.status & crate::queue::JOB_STATUS_DELETING != 0;
+            let is_going = |j: &QJob| deleting(j) && accepted.contains(&j.id) && (shared || !jobs.iter().any(|b| b.id == j.id && deleting(b)));
+            let going = read.map_or(0, |v| v.iter().filter(|j| is_going(j)).count());
             let (left, left_mine) = match read {
-                Some(v) => (v.len(), v.iter().filter(|j| j.mine).count()),
+                Some(v) => (v.len() - going, v.iter().filter(|j| j.mine && !is_going(j)).count()),
                 None => (jobs.len() - deleted, own - deleted),
             };
+            let going_words = match going {
+                0 => String::new(),
+                _ if going < deleted => format!("; Windows is still removing {going} of them"),
+                1 => "; Windows is still removing it".into(),
+                _ => "; Windows is still removing them".into(),
+            };
             entry.new = map(&[("deleted", deleted.to_string())]);
-            let shared = printer.as_ref().is_some_and(|p| p.connection);
             if read.is_none() && (left == 0 || (shared && (deleted > 0 || own == 0))) {
                 state_when_ok = "unknown";
                 Ok(format!("{deleted} of your own deleted from {shown}, but its queue could not be read again, so what is left is not known: look at it again."))
+            } else if left == 0 && going > 0 {
+                Ok(format!("{deleted} of your own deleted from {shown}{going_words}."))
             } else if left == 0 {
                 Ok(format!("The queue of {shown} is empty ({} of your own deleted).", deleted))
             } else if let Some(p) = printer.as_ref().filter(|p| p.connection) {
@@ -523,7 +540,7 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
                     // Your own jobs still there are said as yours, never counted among the
                     // other users'; a clear that left some of yours is not done.
                     let left_other = left.saturating_sub(left_mine);
-                    let mut w = format!("{deleted} of your own deleted from {shown}");
+                    let mut w = format!("{deleted} of your own deleted from {shown}{going_words}");
                     if left_mine > 0 {
                         state_when_ok = "failed";
                         w.push_str(&format!("; {left_mine} of your own {} still there", if left_mine == 1 { "is" } else { "are" }));
