@@ -1328,6 +1328,7 @@ impl App {
                 title: s(&plan.title),
                 steps: ModelRc::new(VecModel::from(plan.steps.iter().map(s).collect::<Vec<_>>())),
                 admin: plan.admin,
+                own_first: plan.own_first,
                 button: s(&plan.button),
                 note: s(&plan.note),
             });

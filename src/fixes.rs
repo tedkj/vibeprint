@@ -84,6 +84,8 @@ pub struct Words {
     pub steps: Vec<String>,
     /// One administrator prompt (the shield).
     pub admin: bool,
+    /// Your own jobs are deleted before that prompt: a No there does not bring them back.
+    pub own_first: bool,
     pub button: String,
     pub note: String,
 }
@@ -110,7 +112,7 @@ pub fn plan(kind: &FixKind, c: &Context) -> Words {
                     clean_max(c.server, 60)
                 ));
             }
-            Words { title: format!("Clear your jobs from {name}?"), steps, admin: false, button: "Clear my jobs".into(), note: "Deleted jobs are gone: they have to be printed again.".into() }
+            Words { title: format!("Clear your jobs from {name}?"), steps, admin: false, own_first: false, button: "Clear my jobs".into(), note: "Deleted jobs are gone: they have to be printed again.".into() }
         }
         FixKind::ClearQueue => {
             let mine = c.jobs.iter().filter(|j| j.mine).count();
@@ -128,7 +130,7 @@ pub fn plan(kind: &FixKind, c: &Context) -> Words {
                 steps.push("For any that will not go: the spooler's own purge (one administrator prompt).".into());
             }
             steps.push("If jobs are still there after 10 s: stop the Print Spooler, delete only this printer's spool files, start it again. Shadow files of a layout VibePrint does not know are left and listed.".into());
-            Words { title: format!("Clear the queue of {name}?"), steps, admin: others > 0 || mine == 0, button: "Clear queue".into(), note: "Deleted jobs are gone: they have to be printed again.".into() }
+            Words { title: format!("Clear the queue of {name}?"), steps, admin: others > 0 || mine == 0, own_first: others > 0 && mine > 0, button: "Clear queue".into(), note: "Deleted jobs are gone: they have to be printed again.".into() }
         }
         FixKind::RestartSpooler => {
             let mut steps = Vec::new();
@@ -142,12 +144,13 @@ pub fn plan(kind: &FixKind, c: &Context) -> Words {
             } else {
                 steps.push("Start the Print Spooler service.".into());
             }
-            Words { title: "Restart the Print Spooler?".into(), steps, admin: true, button: if up { "Restart".into() } else { "Start".into() }, note: "A job being printed starts over.".into() }
+            Words { title: "Restart the Print Spooler?".into(), steps, admin: true, own_first: false, button: if up { "Restart".into() } else { "Start".into() }, note: "A job being printed starts over.".into() }
         }
         FixKind::UseOnline => Words {
             title: format!("Use {name} online?"),
             steps: vec!["Clear Windows' \"Use printer offline\" for it.".into(), "If Windows refuses that without administrator rights: one administrator prompt.".into()],
             admin: false,
+            own_first: false,
             button: "Use online".into(),
             note: String::new(),
         },
@@ -159,6 +162,7 @@ pub fn plan(kind: &FixKind, c: &Context) -> Words {
                 format!("Its WSD port {} is kept: Undo points the printer back at it.", clean_max(&c.port.name, 60)),
             ],
             admin: true,
+            own_first: false,
             button: "Switch".into(),
             note: undo_note,
         },
@@ -169,7 +173,7 @@ pub fn plan(kind: &FixKind, c: &Context) -> Words {
             }
             // Undo sets an address back, never a host name (the helper takes an IPv4 address only).
             let note = if crate::helper::valid_ipv4(c.old_address).is_some() { undo_note } else { no_undo_words(c.old_address) };
-            Words { title: format!("Point {name} at {ip}?"), steps, admin: true, button: "Point it there".into(), note }
+            Words { title: format!("Point {name} at {ip}?"), steps, admin: true, own_first: false, button: "Point it there".into(), note }
         }
         FixKind::SnmpOff => Words {
             title: format!("Turn off the SNMP check for {name}?"),
@@ -178,6 +182,7 @@ pub fn plan(kind: &FixKind, c: &Context) -> Words {
                 "Everything else about the port stays.".into(),
             ],
             admin: true,
+            own_first: false,
             button: "Turn it off".into(),
             note: undo_note,
         },
@@ -185,6 +190,7 @@ pub fn plan(kind: &FixKind, c: &Context) -> Words {
             title: format!("Print a test page on {name}?"),
             steps: vec!["One page from this PC: the printer, its driver, port and address, this PC's name, the date and time, a 1 cm grid and the alphabet.".into()],
             admin: false,
+            own_first: false,
             button: "Print".into(),
             note: String::new(),
         },
@@ -195,14 +201,15 @@ pub fn plan(kind: &FixKind, c: &Context) -> Words {
                 format!("Add the printer with the driver {}.", quote(driver)),
             ],
             admin: true,
+            own_first: false,
             button: "Add".into(),
             note: "Undo in the Journal deletes it again (only this printer, while it still uses that port). Drivers are never installed or deleted here.".into(),
         },
         FixKind::Undo { .. } => {
             let what = c.entry.map(journal::words).unwrap_or_default();
-            Words { title: "Undo this fix?".into(), steps: vec![format!("Undo: {what}.")], admin: true, button: "Undo".into(), note: String::new() }
+            Words { title: "Undo this fix?".into(), steps: vec![format!("Undo: {what}.")], admin: true, own_first: false, button: "Undo".into(), note: String::new() }
         }
-        FixKind::Search => Words { title: String::new(), steps: Vec::new(), admin: false, button: String::new(), note: String::new() },
+        FixKind::Search => Words { title: String::new(), steps: Vec::new(), admin: false, own_first: false, button: String::new(), note: String::new() },
     }
 }
 

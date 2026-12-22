@@ -68,6 +68,7 @@ export struct ConfirmInfo {
     title: string,
     steps: [string],
     admin: bool,
+    own-first: bool,     // Clear queue: your own jobs are deleted before the administrator prompt
     button: string,
     note: string,
 }

@@ -53,7 +53,7 @@ export component ConfirmDialog {
                 Icon { path: AppIcons.shield; tint: Theme.accent; }
             }
             Text {
-                text: "Needs administrator rights: Windows asks once. Saying no changes nothing.";
+                text: root.c.own-first ? "Needs administrator rights: Windows asks once, after your own jobs are deleted. Saying no leaves the rest of the queue." : "Needs administrator rights: Windows asks once. Saying no changes nothing.";
                 font-size: Type.small;
                 color: Theme.ink-2;
                 wrap: word-wrap;
