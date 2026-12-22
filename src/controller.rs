@@ -387,6 +387,8 @@ struct State {
     // ---- the read ----
     read_seq: u64,
     reading: bool,
+    /// Something asked for a read while one was running: one more follows it.
+    read_again: bool,
     snap: Option<Snapshot>,
     read_at: Option<i64>,
     // ---- the probes ----
@@ -948,10 +950,16 @@ impl App {
     }
 
     /// Read everything again (the spooler changed, a queue to watch, after a fix). Printers are
-    /// asked again only when their address changed (or Refresh asked for it).
+    /// asked again only when their address changed (or Refresh asked for it). One read at a time:
+    /// reads queued behind a slow one would run out of their time limit waiting, and call a healthy
+    /// spooler silent.
     pub fn refresh(&self) {
         let seq = {
             let mut st = self.st.borrow_mut();
+            if st.reading {
+                st.read_again = true;
+                return;
+            }
             st.read_seq += 1;
             st.reading = true;
             st.read_seq
@@ -962,12 +970,13 @@ impl App {
     }
 
     fn read_done(&self, seq: u64, snap: Snapshot) {
-        let probe_needed = {
+        let (probe_needed, again) = {
             let mut st = self.st.borrow_mut();
             if seq != st.read_seq {
                 return; // an older read's answer
             }
             st.reading = false;
+            let again = std::mem::take(&mut st.read_again);
             st.read_at = Some((self.svc.now)());
             let now = st.read_at.unwrap();
             // Stuck jobs: each printer's queue against what it was.
@@ -998,12 +1007,15 @@ impl App {
             if st.selected.as_ref().is_some_and(|sel| !Self::printers_of(&st).iter().any(|p| &p.name == sel)) {
                 st.selected = None;
             }
-            need || st.probe_seq == 0 || std::mem::take(&mut st.probe_next_read)
+            (need || st.probe_seq == 0 || std::mem::take(&mut st.probe_next_read), again)
         };
         if probe_needed {
             self.probe_all();
         }
         self.render();
+        if again {
+            self.refresh();
+        }
     }
 
     fn printers_of(st: &State) -> Vec<Printer> {
