@@ -249,7 +249,7 @@ impl FakeSpool {
 }
 
 fn tcp_of(c: &PortConfig) -> TcpConfig {
-    TcpConfig { host_name: c.host.clone(), ip_address: String::new(), protocol: c.protocol, port_number: c.port_number, queue: c.queue.clone(), snmp: c.snmp, community: c.community.clone(), snmp_index: c.snmp_index }
+    TcpConfig { host_name: c.host.clone(), ip_address: String::new(), protocol: c.protocol, port_number: c.port_number, queue: c.queue.clone(), snmp: c.snmp, community: c.community.clone(), snmp_index: c.snmp_index, byte_counting: c.byte_counting }
 }
 
 impl Spool for FakeSpool {

@@ -52,6 +52,8 @@ fn port_data(c: &PortConfig) -> Option<PORT_DATA_1> {
     d.dwPortNumber = c.port_number;
     d.dwSNMPEnabled = u32::from(c.snmp);
     d.dwSNMPDevIndex = c.snmp_index;
+    // ConfigPort writes the whole record: a value left out here is a value turned off.
+    d.dwDoubleSpool = u32::from(c.byte_counting);
     let ok = fill(&mut d.sztPortName, &c.name) && fill(&mut d.sztHostAddress, &c.host) && fill(&mut d.sztSNMPCommunity, &c.community) && fill(&mut d.sztQueue, &c.queue);
     ok.then_some(d)
 }

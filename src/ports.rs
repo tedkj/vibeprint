@@ -148,6 +148,8 @@ pub struct TcpConfig {
     pub snmp: bool,
     pub community: String,
     pub snmp_index: u32,
+    /// `Double Spool`: "LPR Byte Counting" (Windows writes it for LPR ports only).
+    pub byte_counting: bool,
 }
 
 impl TcpConfig {
@@ -419,6 +421,7 @@ pub mod sys {
             snmp: reg_dword(&k, "SNMP Enabled").unwrap_or(0) != 0,
             community: reg_string(&k, "SNMP Community").unwrap_or_default(),
             snmp_index: reg_dword(&k, "SNMP Index").unwrap_or(0),
+            byte_counting: reg_dword(&k, "Double Spool").unwrap_or(0) != 0,
         })
     }
 

@@ -811,6 +811,7 @@ pub struct PortConfig {
     pub snmp: bool,
     pub community: String,
     pub snmp_index: u32,
+    pub byte_counting: bool,
 }
 
 impl PortConfig {
@@ -824,6 +825,7 @@ impl PortConfig {
             snmp,
             community: if snmp { "public".into() } else { String::new() },
             snmp_index: u32::from(snmp),
+            byte_counting: false,
         }
     }
 
@@ -838,6 +840,7 @@ impl PortConfig {
             snmp: c.snmp,
             community: c.community.clone(),
             snmp_index: c.snmp_index,
+            byte_counting: c.byte_counting,
         }
     }
 }
