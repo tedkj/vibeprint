@@ -248,9 +248,10 @@ pub fn error(stage: Stage, code: u32) -> Vec<u8> {
 }
 
 /// An error with what the job did before it (the result as JSON after the stage and code), when
-/// it did anything worth saying: dependents started again or not, spool files removed.
+/// it did anything worth saying: dependents started again or not, spool files removed, a new
+/// port made (it stays).
 pub fn error_after(stage: Stage, code: u32, r: &JobResult) -> Vec<u8> {
-    if r.restarted.is_empty() && r.not_restarted.is_empty() && r.removed_count == 0 {
+    if r.restarted.is_empty() && r.not_restarted.is_empty() && r.removed_count == 0 && (r.port.is_none() || r.reused) {
         return error(stage, code);
     }
     let c = code.to_le_bytes();
@@ -923,8 +924,8 @@ pub fn work(spool: &dyn Spool, job: Job, nonce: &[u8; 16], p: &Params) -> Vec<u8
 enum Fail {
     Refused(Reason),
     Error(Stage, u32),
-    /// An error after the spooler was stopped: what was done till then goes with it (the
-    /// dependents started again or not, the spool files removed).
+    /// An error after something was done: what was done till then goes with it (the dependents
+    /// started again or not, the spool files removed, the port made).
     ErrorAfter(Stage, u32, Box<JobResult>),
 }
 
@@ -997,8 +998,10 @@ fn run_job(spool: &dyn Spool, job: Job, p: &Params) -> Result<JobResult, Fail> {
             }
             let mut r = JobResult::default();
             let name = port_for(p.ipv4.unwrap(), p.protocol.unwrap(), p.snmp.unwrap(), &mut r)?;
-            spool.set_port(&l.name, &name).map_err(|e| Fail::Error(Stage::SetPrinter, e))?;
-            Ok(r)
+            match spool.set_port(&l.name, &name) {
+                Ok(()) => Ok(r),
+                Err(e) => Err(after(Fail::Error(Stage::SetPrinter, e), r)),
+            }
         }
         Job::PortSet => {
             let l = printer(&printers()?)?;
@@ -1042,8 +1045,10 @@ fn run_job(spool: &dyn Spool, job: Job, p: &Params) -> Result<JobResult, Fail> {
             let Some(drv) = spool.drivers().into_iter().find(|d| d.eq_ignore_ascii_case(&driver)) else { return Err(Fail::Refused(Reason::NoDriver)) };
             let mut r = JobResult::default();
             let port = port_for(p.ipv4.unwrap(), p.protocol.unwrap(), p.snmp.unwrap(), &mut r)?;
-            spool.add_printer(&name, &port, &drv).map_err(|e| Fail::Error(Stage::AddPrinter, e))?;
-            Ok(r)
+            match spool.add_printer(&name, &port, &drv) {
+                Ok(()) => Ok(r),
+                Err(e) => Err(after(Fail::Error(Stage::AddPrinter, e), r)),
+            }
         }
         Job::PrinterDelete => {
             let l = printer(&printers()?)?;

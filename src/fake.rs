@@ -61,6 +61,8 @@ struct SpoolState {
     calls: Vec<String>,
     waited: Duration,
     fail_next: Option<u32>,
+    /// The change after the next port made fails with this code.
+    fail_after_port: Option<u32>,
     /// Services that depend on the spooler: (name, running, starts when asked).
     dependents: Vec<(String, bool, bool)>,
     /// The spooler refuses to stop (code) or to start (code).
@@ -105,6 +107,7 @@ impl FakeSpool {
                 calls: Vec::new(),
                 waited: Duration::ZERO,
                 fail_next: None,
+                fail_after_port: None,
                 dependents: Vec::new(),
                 stop_fails: None,
                 start_fails: None,
@@ -139,6 +142,11 @@ impl FakeSpool {
     /// The next change fails with `code`.
     pub fn fail_next(&self, code: u32) {
         lock(&self.s).fail_next = Some(code);
+    }
+
+    /// The change after the next port made fails with `code`.
+    pub fn fail_after_port(&self, code: u32) {
+        lock(&self.s).fail_after_port = Some(code);
     }
 
     pub fn set_jobs(&self, printer: &str, n: u32, purge_works: bool) {
@@ -271,6 +279,7 @@ impl Spool for FakeSpool {
             s.ports.push((c.name.clone(), crate::ports::MONITOR_TCP.into()));
             s.tcp.insert(c.name.clone(), tcp_of(c));
             s.calls.push(format!("add port {}", c.name));
+            s.fail_next = s.fail_after_port.take();
             Ok(())
         })
     }

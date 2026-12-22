@@ -652,6 +652,11 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
         }
         Err(o) => {
             let (state, w) = outcome_words(kind, &o);
+            if let Outcome::FailedAfter(_, res) = &o
+                && let Some(p) = res.port.clone().filter(|_| !res.reused)
+            {
+                entry.new.insert("port".into(), p);
+            }
             entry.state = state.into();
             entry.note = clean_max(&w, 300);
             if state == "unknown" { FixOutcome::Unknown(w) } else { FixOutcome::NotDone(w) }
@@ -706,7 +711,9 @@ pub fn outcome_words(kind: &FixKind, o: &Outcome) -> (&'static str, String) {
         // What it did before the error is said too.
         Outcome::FailedAfter(e, r) => {
             let removed = if r.removed_count > 0 { format!(" {} of its spool files had been deleted.", r.removed_count) } else { String::new() };
-            ("failed", format!("{what} failed: {}.{removed}{}", clean_max(e, 200), dependents_words(r)))
+            // A new port made before the step that failed stays, and Windows lists it for every user.
+            let port = r.port.as_ref().filter(|_| !r.reused).map(|p| format!(" The new port {} was made before that and is still there.", clean_max(p, 63))).unwrap_or_default();
+            ("failed", format!("{what} failed: {}.{removed}{port}{}", clean_max(e, 200), dependents_words(r)))
         }
         Outcome::NeverConnected(e) => ("failed", format!("{what} failed: {}.", clean_max(e, 400))),
         Outcome::Gone => ("unknown", format!("{what}: the helper ended before it was done, so what it did is not known. The list is read again: check it, and Restart spooler if it is stopped.")),
