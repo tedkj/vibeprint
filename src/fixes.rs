@@ -344,6 +344,10 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
                 _ => {}
             }
         }
+        // A queue that could not be read (the PC that shares it is silent) is never an empty one.
+        FixKind::ClearQueue if !matches!(name_units.as_ref().and_then(|n| fresh.queues.get(n)), Some(Ok(_))) => {
+            return (FixOutcome::NotDone(format!("Not done: the queue of {shown} could not be read. Look again and try once more.")), None, false, None);
+        }
         FixKind::AddByIp { ip, name: new, protocol, .. } => {
             if printers.iter().any(|p| crate::shd::same_printer(&p.name, new)) {
                 return changed("a printer with that name was added".into());
@@ -496,12 +500,18 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
             }
             // What is left, and how much of it is your own (a delete Windows refused).
             let own = jobs.iter().filter(|j| j.mine).count();
-            let (left, left_mine) = match &r.sys.read().queues.get(&n) {
-                Some(Ok(v)) => (v.len(), v.iter().filter(|j| j.mine).count()),
-                _ => (jobs.len() - deleted, own - deleted),
+            let after = r.sys.read();
+            let read = after.queues.get(&n).and_then(|q| q.as_ref().ok());
+            let (left, left_mine) = match read {
+                Some(v) => (v.len(), v.iter().filter(|j| j.mine).count()),
+                None => (jobs.len() - deleted, own - deleted),
             };
             entry.new = map(&[("deleted", deleted.to_string())]);
-            if left == 0 {
+            let shared = printer.as_ref().is_some_and(|p| p.connection);
+            if read.is_none() && (left == 0 || (shared && (deleted > 0 || own == 0))) {
+                state_when_ok = "unknown";
+                Ok(format!("{deleted} of your own deleted from {shown}, but its queue could not be read again, so what is left is not known: look at it again."))
+            } else if left == 0 {
                 Ok(format!("The queue of {shown} is empty ({} of your own deleted).", deleted))
             } else if let Some(p) = printer.as_ref().filter(|p| p.connection) {
                 // A shared printer's queue lives on the PC that shares it: other users' jobs are
