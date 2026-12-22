@@ -534,7 +534,13 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
                 state_when_ok = "unknown";
                 Ok(format!("{deleted} of your own deleted from {shown}, but its queue could not be read again, so what is left is not known: look at it again."))
             } else if left == 0 && going > 0 {
-                Ok(format!("{deleted} of your own deleted from {shown}{going_words}."))
+                // On a printer of this PC only a second clear takes a job that stays to the purge.
+                let next = match going {
+                    _ if shared => "",
+                    1 => " If it stays, use Clear queue again.",
+                    _ => " If they stay, use Clear queue again.",
+                };
+                Ok(format!("{deleted} of your own deleted from {shown}{going_words}.{next}"))
             } else if left == 0 {
                 Ok(format!("The queue of {shown} is empty ({} of your own deleted).", deleted))
             } else if let Some(p) = printer.as_ref().filter(|p| p.connection) {
