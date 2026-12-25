@@ -175,17 +175,16 @@ pub fn plan(kind: &FixKind, c: &Context) -> Words {
             let note = if crate::helper::valid_ipv4(c.old_address).is_some() { undo_note } else { no_undo_words(c.old_address) };
             Words { title: format!("Point {name} at {ip}?"), steps, admin: true, own_first: false, button: "Point it there".into(), note }
         }
-        FixKind::SnmpOff => Words {
-            title: format!("Turn off the SNMP check for {name}?"),
-            steps: vec![
+        FixKind::SnmpOff => {
+            let mut steps = vec![
                 format!("Turn off the SNMP status check on the port {}: Windows then stops calling the printer offline when SNMP does not answer.", clean_max(&c.port.name, 60)),
                 "Everything else about the port stays.".into(),
-            ],
-            admin: true,
-            own_first: false,
-            button: "Turn it off".into(),
-            note: undo_note,
-        },
+            ];
+            if !c.sharing.is_empty() {
+                steps.push(format!("This also turns off the check for {}.", c.sharing.iter().map(|s| quote(s)).collect::<Vec<_>>().join(", ")));
+            }
+            Words { title: format!("Turn off the SNMP check for {name}?"), steps, admin: true, own_first: false, button: "Turn it off".into(), note: undo_note }
+        }
         FixKind::TestPage => Words {
             title: format!("Print a test page on {name}?"),
             steps: vec!["One page from this PC: the printer, its driver, port and address, this PC's name, the date and time, a 1 cm grid and the alphabet.".into()],
@@ -213,11 +212,22 @@ pub fn plan(kind: &FixKind, c: &Context) -> Words {
     }
 }
 
+/// Other queues using the port, including ports in a pool. Compare the original names,
+/// independently of the order Windows lists them in.
+pub(crate) fn sharing(list: &List, printer: &crate::printers::Printer) -> Vec<Vec<u16>> {
+    let port = printer.first_port();
+    let List::Printers(all) = list else { return Vec::new() };
+    let mut names: Vec<_> = all.iter().filter(|p| p.name != printer.name && !port.is_empty() && p.port.split(',').any(|n| n.trim().eq_ignore_ascii_case(port))).map(|p| p.name.clone()).collect();
+    names.sort_unstable();
+    names
+}
+
 /// What a confirmed fix was planned on.
 pub struct Plan0<'a> {
     pub kind: &'a FixKind,
     pub printer: Option<&'a [u16]>,
     pub port: &'a str,
+    pub sharing: Option<&'a [Vec<u16>]>,
     pub old_address: &'a str,
     /// The identity of the device the printer is pointed at ("mac", "model", "uuid"): recorded
     /// with the fix, so the status can tell it from another device later.
@@ -345,6 +355,14 @@ fn run_on(r: &Run, fresh: &crate::controller::Snapshot) -> (FixOutcome, Option<J
         }
         FixKind::PointAt { .. } | FixKind::SnmpOff => {
             let cur = printer.as_ref().map(|p| p.first_port().to_string()).unwrap_or_default();
+            if !cur.eq_ignore_ascii_case(r.plan.port) {
+                return changed("its port changed".into());
+            }
+            if let (Some(expected), Some(p)) = (r.plan.sharing, printer.as_ref())
+                && sharing(&fresh.list, p) != expected
+            {
+                return changed("the printers using this port changed".into());
+            }
             let t = port_now(&cur).and_then(|p| p.tcp);
             match (&t, kind) {
                 (None, _) => return changed("its port is no longer a Standard TCP/IP port".into()),

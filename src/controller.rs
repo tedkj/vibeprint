@@ -332,6 +332,7 @@ struct Planned {
     printer: Option<Vec<u16>>,
     /// The port the plan read (a switch, an address change: still the same before it acts).
     port: String,
+    sharing: Vec<Vec<u16>>,
     /// The address the plan read (PointAt: still the old one before it acts).
     old_address: String,
     /// The identity of the device the fix points the printer at (recorded in the
@@ -1302,7 +1303,7 @@ impl App {
             self.toast("Another fix is still running.", ToastKind::Info, None);
             return;
         }
-        let plan = {
+        let (plan, sharing) = {
             let st = self.st.borrow();
             let entries = self.entries(&st);
             let e = printer.as_ref().and_then(|n| entries.iter().find(|e| &e.printer.name == n));
@@ -1311,16 +1312,15 @@ impl App {
             let port = e.and_then(|e| e.port.clone()).unwrap_or_default();
             let old_address = e.map(|e| Self::address_text(&e.address, None)).unwrap_or_default();
             let jobs: Vec<QJob> = printer.as_ref().and_then(|n| snap.queues.get(n)).and_then(|q| q.as_ref().ok()).cloned().unwrap_or_default();
-            let sharing: Vec<String> = match (&snap.list, e) {
-                (List::Printers(v), Some(e)) => v.iter().filter(|p| p.name != e.printer.name && p.first_port().eq_ignore_ascii_case(e.printer.first_port())).map(Printer::display).collect(),
-                _ => Vec::new(),
-            };
+            let queues = e.map(|e| crate::fixes::sharing(&snap.list, &e.printer)).unwrap_or_default();
+            let sharing: Vec<String> = queues.iter().map(|n| crate::text::clean_wide(n, 220)).collect();
             let entry = match &kind {
                 FixKind::Undo { entry } => st.journal.iter().find(|x| x.id == *entry).cloned(),
                 _ => None,
             };
             let server = e.filter(|e| e.printer.connection).map(|e| e.printer.server.trim_start_matches('\\').to_string()).unwrap_or_default();
-            crate::fixes::plan(&kind, &crate::fixes::Context { name: &name, port: &port, old_address: &old_address, jobs: &jobs, spooler: &snap.spooler, sharing: &sharing, entry: entry.as_ref(), server: &server })
+            let words = crate::fixes::plan(&kind, &crate::fixes::Context { name: &name, port: &port, old_address: &old_address, jobs: &jobs, spooler: &snap.spooler, sharing: &sharing, entry: entry.as_ref(), server: &server });
+            (words, queues)
         };
         {
             let mut st = self.st.borrow_mut();
@@ -1333,7 +1333,7 @@ impl App {
                 FixKind::SwitchToTcp { ip, .. } | FixKind::PointAt { ip } | FixKind::AddByIp { ip, .. } => Self::device_at(&st, IpAddr::V4(*ip)),
                 _ => BTreeMap::new(),
             };
-            st.planned = Some(Planned { kind: kind.clone(), printer, port, old_address, device });
+            st.planned = Some(Planned { kind: kind.clone(), printer, port, sharing, old_address, device });
         }
         if let Some(ui) = self.ui() {
             ui.set_confirm(ConfirmInfo {
@@ -1392,7 +1392,7 @@ impl App {
         self.bg(move |send| {
             let kind = plan.kind.clone();
             let printer = plan.printer.clone();
-            let (outcome, wrote, garbled, snap) = crate::fixes::run(&crate::fixes::Run { sys: sys.as_ref(), plan: &crate::fixes::Plan0 { kind: &plan.kind, printer: plan.printer.as_deref(), port: &plan.port, old_address: &plan.old_address, device: &plan.device }, hwnd, stop: &stop, journal: journal.as_ref().map(|j| j as &dyn crate::fixes::Sink), machine: &machine, entries: &entries, now, pc: &pc, when: &when, shown_silent });
+            let (outcome, wrote, garbled, snap) = crate::fixes::run(&crate::fixes::Run { sys: sys.as_ref(), plan: &crate::fixes::Plan0 { kind: &plan.kind, printer: plan.printer.as_deref(), port: &plan.port, sharing: Some(&plan.sharing), old_address: &plan.old_address, device: &plan.device }, hwnd, stop: &stop, journal: journal.as_ref().map(|j| j as &dyn crate::fixes::Sink), machine: &machine, entries: &entries, now, pc: &pc, when: &when, shown_silent });
             // The fix's own read after is what the window shows.
             send(Msg::Fixed { seq, kind, printer, outcome, journal: wrote, garbled, snap: Box::new(snap) });
         });

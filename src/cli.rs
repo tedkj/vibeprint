@@ -3992,13 +3992,13 @@ struct Ran {
 /// The window's own fix (`fixes::run`: read again, refuse what changed, journal pending, the step,
 /// journal the outcome, read again) with the command line's `System` and journal sink.
 #[allow(clippy::too_many_arguments)]
-fn run_fix(svc: &Services, entries: Vec<Entry>, kind: &FixKind, printer: Option<&[u16]>, port: &str, old_address: &str, device: &std::collections::BTreeMap<String, String>, sink: &CliSink) -> Result<Ran, Failure> {
+fn run_fix(svc: &Services, entries: Vec<Entry>, kind: &FixKind, printer: Option<&[u16]>, port: &str, sharing: Option<&[Vec<u16>]>, old_address: &str, device: &std::collections::BTreeMap<String, String>, sink: &CliSink) -> Result<Ran, Failure> {
     let cli = Cli { svc, background: std::sync::Mutex::new(None) };
     let now = svc.now() / 1000;
     let me = svc.pc.me();
     let when = crate::host::date_time(now, i64::from((svc.offset)(now).unwrap_or(0)) * 60);
     let never = AtomicBool::new(false);
-    let plan0 = crate::fixes::Plan0 { kind, printer, port, old_address, device };
+    let plan0 = crate::fixes::Plan0 { kind, printer, port, sharing, old_address, device };
     let (outcome, _, _, _) = crate::fixes::run(&crate::fixes::Run { sys: &cli, plan: &plan0, hwnd: 0, stop: &never, journal: Some(sink), machine: &svc.machine, entries: &entries, now, pc: &me.computer, when: &when, shown_silent: false });
     if let Some(r) = lock_of(&sink.refused).take() {
         return Err(journal_failure(r));
@@ -4081,6 +4081,9 @@ struct PlanFile {
     /// add: the new printer's name and its driver, exactly as Windows has it.
     new_name: Vec<u16>,
     driver: String,
+    /// Older plans did not record the other queues. Keep their serialized digest unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sharing: Option<Vec<Vec<u16>>>,
     /// point-at: the port's address at plan time (the window's run refuses when it changed).
     old_address: String,
     /// switch-tcp, point-at, add: the identity of the device that answered at the address
@@ -4420,10 +4423,7 @@ fn judge_queue(svc: &Services, p: &Printer, jobs: &[QJob], me: &Me, elevated: bo
 fn window_words(kind: &FixKind, snap: &Snapshot, p: Option<&Printer>, jobs: &[QJob]) -> crate::fixes::Words {
     let port = p.and_then(|p| checkup::port_of(snap, p)).cloned().unwrap_or_else(|| Port { name: p.map(|p| p.first_port().to_string()).unwrap_or_default(), ..Port::default() });
     let old = port.tcp.as_ref().map(|t| t.target().to_string()).unwrap_or_default();
-    let sharing: Vec<String> = match (&snap.list, p) {
-        (List::Printers(v), Some(p)) => v.iter().filter(|o| o.name != p.name && !p.first_port().is_empty() && o.first_port().eq_ignore_ascii_case(p.first_port())).map(Printer::display).collect(),
-        _ => Vec::new(),
-    };
+    let sharing: Vec<String> = p.map(|p| crate::fixes::sharing(&snap.list, p)).unwrap_or_default().iter().map(|n| crate::text::clean_wide(n, 220)).collect();
     let name = p.map(Printer::display).unwrap_or_default();
     let server = p.filter(|p| p.connection).map(|p| p.server.trim_start_matches('\\').to_string()).unwrap_or_default();
     crate::fixes::plan(kind, &crate::fixes::Context { name: &name, port: &port, old_address: &old, jobs, spooler: &snap.spooler, sharing: &sharing, entry: None, server: &server })
@@ -4763,6 +4763,7 @@ fn plan_run(a: &PlanArgs, svc: &Services) -> Result<Outcome<J>, Failure> {
                 snmp,
                 new_name: new_name.clone(),
                 driver: if a.fix == "add" { driver.clone() } else { String::new() },
+                sharing: p.as_ref().filter(|_| matches!(a.fix, "point-at" | "snmp-off")).map(|p| crate::fixes::sharing(&snap.list, p)),
                 old_address: old_address.clone(),
                 device: device.clone(),
                 digest: String::new(),
@@ -5152,7 +5153,7 @@ fn apply_admin(svc: &Services, plan: &PlanFile, p: Option<&Printer>, claim: &mut
     let sink = CliSink::new(svc, Some((plan.id.clone(), plan.digest.clone())));
     let port = p.map(|p| p.first_port().to_string()).unwrap_or_default();
     let entries = journal_for_change(svc)?;
-    let ran = run_fix(svc, entries, &kind, p.map(|p| p.name.as_slice()), &port, &plan.old_address, &plan.device, &sink)?;
+    let ran = run_fix(svc, entries, &kind, p.map(|p| p.name.as_slice()), &port, plan.sharing.as_deref(), &plan.old_address, &plan.device, &sink)?;
     let mut marked = true;
     if let Some(e) = ran.entry {
         marked = claim.started(e);
@@ -5242,7 +5243,7 @@ fn undo_run(id: u64, svc: &Services) -> Result<Outcome<J>, Failure> {
     let printer = (!e.printer.is_empty()).then(|| units_of(&e.printer));
     // The very entries checked above (the record bound THIS entry) are the ones the
     // window's run undoes from; the journal is not read again before the change.
-    let ran = run_fix(svc, entries, &FixKind::Undo { entry: id }, printer.as_deref(), "", "", &std::collections::BTreeMap::new(), &sink)?;
+    let ran = run_fix(svc, entries, &FixKind::Undo { entry: id }, printer.as_deref(), "", None, "", &std::collections::BTreeMap::new(), &sink)?;
     if ran.state == "done" {
         let _ = svc.pc.record_drop(&fix_record(id));
     }
