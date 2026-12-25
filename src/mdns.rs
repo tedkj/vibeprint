@@ -74,7 +74,8 @@ fn u16_at(b: &[u8], i: usize) -> Result<u16, Bad> {
 /// impossible; the whole name may not exceed 255 bytes. A label's bytes are kept as they came
 /// (lossy UTF-8): an instance name may hold dots and spaces.
 pub fn read_name(b: &[u8], pos: usize) -> Result<(String, usize), Bad> {
-    let mut labels: Vec<String> = Vec::new();
+    // Valid UTF-8 labels can borrow the packet until the dotted name is assembled.
+    let mut labels: Vec<std::borrow::Cow<'_, str>> = Vec::new();
     let mut at = pos;
     let mut after: Option<usize> = None;
     let mut wire_len = 0usize;
@@ -92,7 +93,7 @@ pub fn read_name(b: &[u8], pos: usize) -> Result<(String, usize), Bad> {
                 if wire_len > 255 {
                     return Err(Bad::TooLong);
                 }
-                labels.push(String::from_utf8_lossy(label).into_owned());
+                labels.push(String::from_utf8_lossy(label));
                 at += len + 1;
             }
             0xC0 => {
@@ -347,11 +348,15 @@ impl Gathered {
 
     /// A host's addresses; a flood of new names past `MAX_HOSTS` is dropped.
     fn host(&mut self, name: &str) -> Option<&mut (Vec<Ipv4Addr>, Vec<Ipv6Addr>)> {
-        let key = name.to_ascii_lowercase();
-        if self.hosts.len() >= MAX_HOSTS && !self.hosts.contains_key(&key) {
-            return None;
+        if self.hosts.len() >= MAX_HOSTS {
+            // Only existing hosts can still gain addresses. Borrow an already folded name.
+            return if name.as_bytes().iter().any(u8::is_ascii_uppercase) {
+                self.hosts.get_mut(&name.to_ascii_lowercase())
+            } else {
+                self.hosts.get_mut(name)
+            };
         }
-        Some(self.hosts.entry(key).or_default())
+        Some(self.hosts.entry(name.to_ascii_lowercase()).or_default())
     }
 
     fn instance(&mut self, full: &str, inst: &str) -> &mut Announced {

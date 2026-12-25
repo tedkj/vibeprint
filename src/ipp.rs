@@ -262,9 +262,14 @@ impl Attrs {
             .get("printer-state-reasons")
             .map(|v| v.iter().filter_map(|x| if let Value::Text(t) = x { Some(crate::text::clean_max(t, 80).to_ascii_lowercase()) } else { None }).filter(|t| !t.is_empty() && t != "none").take(32).collect())
             .unwrap_or_default();
-        let names: Vec<String> = r.get("marker-names").map(|v| v.iter().map(|x| if let Value::Text(t) = x { crate::text::clean_max(t, 80) } else { String::new() }).collect()).unwrap_or_default();
-        let levels: Vec<i32> = r.get("marker-levels").map(|v| v.iter().map(|x| if let Value::Int(i) = x { *i } else { -2 }).collect()).unwrap_or_default();
-        let markers = names.into_iter().zip(levels).take(16).collect();
+        // Pair the raw values first, keeping their positions even for an unexpected type.
+        let names = r.get("marker-names").unwrap_or_default();
+        let levels = r.get("marker-levels").unwrap_or_default();
+        let markers = names.iter().zip(levels).take(16).map(|(name, level)| {
+            let name = if let Value::Text(t) = name { crate::text::clean_max(t, 80) } else { String::new() };
+            let level = if let Value::Int(i) = level { *i } else { -2 };
+            (name, level)
+        }).collect();
         Attrs { state, reasons, make_model: text("printer-make-and-model"), name: text("printer-name"), uuid: text("printer-uuid"), markers }
     }
 
@@ -379,15 +384,8 @@ pub fn http_request(host: &str, path: &str, body: &[u8]) -> Vec<u8> {
 pub fn http_parse(raw: &[u8]) -> Result<HttpAnswer, String> {
     // Interim answers (100 Continue, measured from a Canon GX6000) come first: the real one
     // follows them.
-    let mut raw = raw;
-    for _ in 0..8 {
-        match interim_end(raw) {
-            Some(n) => raw = &raw[n..],
-            None => break,
-        }
-    }
-    let end = raw.windows(4).position(|w| w == b"\r\n\r\n").ok_or("the answer has no end of headers")?;
-    let head = String::from_utf8_lossy(&raw[..end]);
+    let (head, rest) = http_parts(raw, 8).ok_or("the answer has no end of headers")?;
+    let head = String::from_utf8_lossy(head);
     let mut lines = head.split("\r\n");
     let status_line = lines.next().unwrap_or("");
     let mut parts = status_line.splitn(3, ' ');
@@ -409,7 +407,6 @@ pub fn http_parse(raw: &[u8]) -> Result<HttpAnswer, String> {
             chunked = true;
         }
     }
-    let rest = &raw[end + 4..];
     let body = if chunked {
         dechunk(rest)
     } else if let Some(n) = length {
@@ -420,14 +417,25 @@ pub fn http_parse(raw: &[u8]) -> Result<HttpAnswer, String> {
     Ok(HttpAnswer { status, content_type, location, body })
 }
 
-/// Where an interim (1xx) answer at the start of `raw` ends, if it is one.
-fn interim_end(raw: &[u8]) -> Option<usize> {
-    let end = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
-    let line = String::from_utf8_lossy(&raw[..end.min(64)]);
+/// Find each header boundary once, skipping at most the requested number of interim answers.
+fn http_parts(mut raw: &[u8], mut skip: usize) -> Option<(&[u8], &[u8])> {
+    loop {
+        let end = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
+        let (head, body) = (&raw[..end], &raw[end + 4..]);
+        if skip == 0 || !interim(head) {
+            return Some((head, body));
+        }
+        raw = body;
+        skip -= 1;
+    }
+}
+
+fn interim(head: &[u8]) -> bool {
+    let line = String::from_utf8_lossy(&head[..head.len().min(64)]);
     let mut parts = line.split(' ');
-    let ver = parts.next()?;
-    let code: u16 = parts.next()?.trim().parse().ok()?;
-    (ver.starts_with("HTTP/1.") && (100..200).contains(&code)).then_some(end + 4)
+    let ver = parts.next().unwrap_or_default();
+    let code = parts.next().and_then(|s| s.trim().parse::<u16>().ok());
+    ver.starts_with("HTTP/1.") && code.is_some_and(|c| (100..200).contains(&c))
 }
 
 /// A chunked body, as far as it goes.
@@ -566,13 +574,8 @@ fn exchange(addr: SocketAddr, host: &str, path: &str, body: &[u8], deadline: Ins
 
 /// The answer is all there: past any interim answers, its Content-Length's worth of body came.
 fn complete(raw: &[u8]) -> bool {
-    let mut raw = raw;
-    while let Some(n) = interim_end(raw) {
-        raw = &raw[n..];
-    }
-    let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else { return false };
-    let head = String::from_utf8_lossy(&raw[..end]).to_ascii_lowercase();
-    let body = &raw[end + 4..];
+    let Some((head, body)) = http_parts(raw, usize::MAX) else { return false };
+    let head = String::from_utf8_lossy(head).to_ascii_lowercase();
     // Chunked (the Canon GX6000 answers so, and keeps the connection open after): complete at
     // the last, empty chunk.
     if head.lines().any(|l| l.starts_with("transfer-encoding:") && l.contains("chunked")) {
